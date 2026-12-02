@@ -10,7 +10,18 @@ type Context interface {
 	// InstanceID returns the flow instance id (read from the "instanceId" var).
 	InstanceID() string
 
+	// Data returns the shared variable domain (mutable map).
+	Data() map[string]any
+
+	// SerData returns the variable domain minus non-serializable entries
+	// (context self-ref, Exchanger) — the JSON-safe view for persistence/
+	// display. Java serData() counterpart.
+	SerData() map[string]any
+
 	// Vars returns the shared variable domain (mutable map).
+	//
+	// Deprecated: renamed to Data (Java 4.0.0 vars→data); kept as an alias
+	// until the next major version.
 	Vars() map[string]any
 
 	// Put sets a variable (no-op for nil values); returns ctx for chaining.
@@ -53,7 +64,14 @@ type Context interface {
 	// EventBus returns the instance event bus (built on dami).
 	EventBus() *dami.Bus
 
-	// ToJSON serializes the context (vars + stopped + trace) for snapshot
-	// persistence; ContextFromJSON reverses it.
+	// ToJSON serializes the context (data + stopped + trace) for snapshot
+	// persistence; ContextFromJSON reverses it (and still reads legacy
+	// snapshots whose domain was written under the "vars" key).
 	ToJSON() string
+
+	// ToJSONData serializes arbitrary data with the snapshot encoder:
+	// map entries holding non-serializable values (Exchanger, Context) are
+	// skipped. Java toJson(Object data) counterpart — pure serialization,
+	// touches no context state.
+	ToJSONData(data any) string
 }

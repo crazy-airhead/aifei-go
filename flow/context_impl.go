@@ -46,8 +46,13 @@ func ContextFromJSON(j string) (Context, error) {
 			c.stopped = b
 		}
 	}
-	if vm, ok := m["vars"].(map[string]any); ok {
-		for k, v := range vm {
+	// "data" since the 4.0-era rename; "vars" for legacy snapshots.
+	dm, ok := m["data"].(map[string]any)
+	if !ok {
+		dm, ok = m["vars"].(map[string]any)
+	}
+	if ok {
+		for k, v := range dm {
 			c.vars[k] = v
 		}
 	}
@@ -57,13 +62,15 @@ func ContextFromJSON(j string) (Context, error) {
 	return c, nil
 }
 
-// ToJSON serializes the context (vars minus non-serializable entries, stopped, trace).
+// ToJSON serializes the context (data minus non-serializable entries, stopped,
+// trace). The domain rides under the "data" key (Java 4.0.0 vars→data);
+// ContextFromJSON still reads legacy snapshots under "vars".
 func (c *flowContext) ToJSON() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	out := map[string]any{
 		"stopped": c.stopped,
-		"vars":    c.serVarsLocked(),
+		"data":    c.serDataLocked(),
 	}
 	if c.trace != nil {
 		out["trace"] = traceToMap(c.trace)
@@ -72,9 +79,26 @@ func (c *flowContext) ToJSON() string {
 	return string(b)
 }
 
-// serVarsLocked returns vars excluding non-serializable values (context self-ref,
-// *Exchanger, funcs). Mirrors Java's serVars + NonSerializableEncoder.
-func (c *flowContext) serVarsLocked() map[string]any {
+// ToJSONData serializes arbitrary data with the snapshot encoder: map entries
+// holding non-serializable values are skipped. Java toJson(Object data)
+// counterpart — pure serialization, no context state involved.
+func (c *flowContext) ToJSONData(data any) string {
+	if m, ok := data.(map[string]any); ok {
+		filtered := make(map[string]any, len(m))
+		for k, v := range m {
+			if isSerializable(v) {
+				filtered[k] = v
+			}
+		}
+		data = filtered
+	}
+	b, _ := json.Marshal(data)
+	return string(b)
+}
+
+// serDataLocked returns vars excluding non-serializable values (context self-ref,
+// *Exchanger). Mirrors Java's serData + NonSerializableEncoder.
+func (c *flowContext) serDataLocked() map[string]any {
 	m := map[string]any{}
 	for k, v := range c.vars {
 		if k == "context" {
@@ -135,6 +159,22 @@ func (c *flowContext) SetGoContext(ctx context.Context) {
 
 func (c *flowContext) InstanceID() string { v, _ := c.Get("instanceId").(string); return v }
 
+// Data returns the shared variable domain (mutable map).
+func (c *flowContext) Data() map[string]any {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.vars
+}
+
+// SerData returns the variable domain minus non-serializable entries (context
+// self-ref, *Exchanger) — the JSON-safe view. Java serData() counterpart.
+func (c *flowContext) SerData() map[string]any {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.serDataLocked()
+}
+
+// Vars is the pre-4.0 name of Data; kept as an alias.
 func (c *flowContext) Vars() map[string]any {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
