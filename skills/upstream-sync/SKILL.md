@@ -9,7 +9,7 @@ description: 分析上游仓库（Java aifei、solon、solon-ai、solon-flow）�
 
 **产出物**（每次运行）：
 
-1. `docs/arch/upstream-sync/YYYY-MM-DD.md` — 本次分析报告（发布到文档站，需同步侧边栏）
+1. `docs/arch/upstream-sync/YYYY-MM-DD.md` — **累计式同步文档**，文件名 = 本累积期首轮扫描日期：零落地期每轮增量更新同一份；期间有建议项落地则新开一份以当轮日期命名的文档从头累计，旧期保留作历史（发布到文档站，侧边栏每期一条）
 2. `docs/arch/upstream-sync/_state.md` — 基线推进（`_` 前缀被 srcExclude 排除，不发布）
 
 ## 上游仓库
@@ -89,38 +89,57 @@ for d in <子项目目录...>; do echo "== $d: $(git -C <path> log --oneline <ba
 | ⚪ 不适用 | 明确不迁 | 语言/范式差异，或有意偏离（能引用 CLAUDE.md/docs 里的 deviation 说明则引用） |
 | ❓ 待评估 | 拿不准 | 列出卡点，交用户拍板 |
 
-### 5. 写报告 `docs/arch/upstream-sync/YYYY-MM-DD.md`
+### 5. 增量更新或新建累计文档 `docs/arch/upstream-sync/YYYY-MM-DD.md`
+
+文档按**累积期**组织，文件名 = 该期首轮扫描日期。先判定期切换（以 Go 代码/git log 取证，不能凭记忆）：
+
+- **零落地 → 累加**：自当前文档建立以来 Go 侧没有落地任何建议项 → 增量更新现有这份文档，不新建文件
+- **有落地 → 开新期**：期间有建议项落地（哪怕一项）→ 新建以本轮日期命名的 `YYYY-MM-DD.md` 从头累计；未落地项搬入新文档（保留首提轮次标注），已落地项不进新建议表（扫描日志行记「上期落地 X 项」）；旧期文档原样保留作历史
+- `_state.md` 的 `last_report` 同步指向当前期文档
+
+对当前文档的增量更新规则：
+
+- **新发现**：新主题写入对应仓库小节（沿用逐主题结构：上游做了什么 / Go 侧现状 / 评级 + 理由）；新建议按优先级插入「建议引入」表并标注首提轮次
+- **未落地项保留**：原样保留表行与小节；Go 落点行号已变则更新；上游对同一主题有新动作（修复/撤回/修订）则改写该条依据并注明（例：task_result_read 建了又撤）
+- **已落地项移除**：从建议表删行，对应小节评级改 `✅ 已落地（YYYY-MM-DD）`——**判定必须当轮落到 Go 代码取证**，不能凭上一轮报告或记忆断言已落地
+- **拍板结果回写**：对应条目下加 `> **YYYY-MM-DD 拍板**：…` 行（历史先例：docs/arch/java-v1.1.0-sync.md 多轮拍板定稿）
+- **扫描日志**：文末日志表追加一行（轮次/日期/区间与基线推进/要点）
+- 头部「当前基准」与累计统计更新；本轮对已记录主题的复核结论（如「旧形态仍在/已变」）并进对应小节，不单开「重申」章节
+
+文档骨架（新期创建或小节缺失时补齐；标题注明起始日期，如 `# 上游同步（累计评估 2026-12-02 起）`）：
 
 ```markdown
-# 上游同步评估 YYYY-MM-DD
+# 上游同步（累计评估 YYYY-MM-DD 起）
 
-> **核对日期**：YYYY-MM-DD
-> **范围**：<仓库>（<基线短hash> → <新HEAD短hash>，N 提交，YYYY-MM-DD ~ YYYY-MM-DD）
-> **方法**：git log/show 逐提交核对 + UPDATE_LOG 交叉 + Go 侧现状盘点
-> **新基准**：aifei=<hash> / solon-ai=<hash> / solon-flow=<hash>
+> 说明：累计式文档，文件名=本累积期首轮扫描日期；零落地期累加更新，有落地开新期；基线状态见 _state.md（不发布）；拍板以 > **YYYY-MM-DD 拍板** 行回写。
+>
+> **评级标记**（表须随文档发布，读者没有本技能的上下文）：✅ 已同步（Go 有等价实现/天然免疫，指认到文件行）· 🟢 建议引入（P0=正确性/安全、P1=重要能力、P2=锦上添花，P2-low 更弱）· 🟡 值得注意（不引入但记录）· ⚪ 不适用（语言/范式差异或有意偏离）· ❓ 待评估（交用户拍板）
 
-## 总览
-| 仓库 | 提交数 | 时间窗 | 一句话主题 |
+## 当前基准（YYYY-MM-DD 第 N 轮）
+| 仓库 | 累计扫描 | 时间窗 | 关键节点 |
 
-## 建议引入（按优先级）
-| # | 优先级 | 变更 | 上游出处 | Go 落点 | 理由 | 粗估 |
+## 建议引入（未落地全量清单，按优先级）
+| # | 优先级 | 变更 | 上游出处（首提轮次） | Go 落点 | 理由 | 粗估 |
 
 ## 分仓库详述
-### <仓库>
-#### <主题>
+### aifei / solon / solon-ai / solon-flow
+#### <主题> → 评级（建议 #N）
 - 上游做了什么（提交号/文件）
 - Go 侧现状
 - 评级 + 理由
 
-## 不引入但值得注意
-## 待评估（需拍板）
+## 已同步确认（累计 ✅ 清单）
+## 不引入但值得注意（累计）
+## 待拍板（需拍板）
+## 扫描日志
+| 轮次 | 日期 | 区间与基线推进 | 要点 |
 ```
 
-站内引用其他文档用相对链接（如 `../java-v1.1.0-sync.md`）——死链会让 `pnpm docs:build` 直接失败。报告写完把条目加进 `docs/.vitepress/config.ts` 的 arch 侧边栏（沿用「Java v1.1.0 同步」条目的位置与格式）。
+站内引用其他文档用相对链接（如 `../java-v1.1.0-sync.md`）——死链会让 `pnpm docs:build` 直接失败。更新完在 `docs/` 下跑 `pnpm --pm-on-fail=ignore docs:build` 验证（corepack 版本检查故障时该 flag 可绕过）。侧边栏每期一条：新期文档创建时在 `docs/.vitepress/config.ts` 加 `{ text: '上游同步 YYYY-MM-DD', link: '/arch/upstream-sync/YYYY-MM-DD' }`（沿用「Java v1.1.0 同步」条目的位置与格式），旧期条目保留。
 
 ### 6. 推进基线并收尾
 
-- 更新 `_state.md`：新 baseline = 本次分析的 `<upstream>` 实际 hash（`git -C <path> rev-parse <upstream>` 取全 hash 或固定 7 位短 hash）、`analyzed_at`、`last_report`
+- 更新 `_state.md`：新 baseline = 本次分析的 `<upstream>` 实际 hash（`git -C <path> rev-parse <upstream>` 取全 hash 或固定 7 位短 hash）、`analyzed_at`；`last_report` = 当前累积期文档文件名（开新期时切换）
 - `--since` 临时基线**不**写回
 - 有 🟢 P0 项时提醒用户：落地时按 `docs/issues/NNNN-*.md` 建回归笔记、同步 CLAUDE.md 与 docs、发版走 scripts/tag.sh 锁步（见记忆 multi-module-tagging）
 
@@ -132,3 +151,5 @@ for d in <子项目目录...>; do echo "== $d: $(git -C <path> log --oneline <ba
 4. 判断"已同步"最容易被骗：上游修的 bug 若 Go 实现路径不同（如 Java 异常→Go error 面）可能天然免疫，也可能 Go 侧有同源 bug——必须落到 Go 代码确认，不能只看提交标题。
 5. 历史先例：`docs/arch/java-v1.1.0-sync.md`（2026-08-23，用户多轮"拍板/拍板修订"后才定稿）——评级和建议可以给，结论留给用户；拍板结果回写进报告（新增 `> **YYYY-MM-DD 拍板**` 行）。
 6. 大仓库提交多时（aifei 上轮 110+ 提交归纳为 6 个主题），先聚类后细读；`--no-merges` 排掉合并提交，但 merge 提交里的冲突解决偶尔藏语义变化，主题对不上时回头查。
+7. 累计文档的「已落地/仍开放」判定以**当轮 Go 代码取证**为准——上一轮报告里的行号与结论可能已过时（代码在两轮之间会动）；历史轮次细节只在扫描日志表留一行摘要，详述永远以当前状态为准。期切换判断同理：`git log --since=<上期日期>` 扫建议涉及模块确认是否真落地。
+8. 发版形态坑：solon-ai 的版本发布是 **main HEAD 上的版本号提交**（subject 即版本号，如 0ac60da50 "4.2.0"），git tag 后补且 gitee/github 双镜像 tag 可能不一致（fetch 时报 would clobber 属正常）——判断发版看版本提交与 UPDATE_LOG，不要只看 tag。

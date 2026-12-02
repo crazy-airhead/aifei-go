@@ -121,6 +121,7 @@ export default withMermaid(defineConfig({
             { text: '实施方案总览', link: '/arch/00-overview' },
             { text: 'Java → Go 对照', link: '/arch/java-go-comparison' },
             { text: 'Java v1.1.0 同步', link: '/arch/java-v1.1.0-sync' },
+            { text: '上游同步 2026-12-02', link: '/arch/upstream-sync/2026-12-02' },
           ],
         },
         {
@@ -142,6 +143,7 @@ export default withMermaid(defineConfig({
             { text: '多表关联映射', link: '/arch/multi-table-mapping' },
             { text: '数据隔离', link: '/arch/data-isolate' },
             { text: '日志插件', link: '/arch/log-plugin' },
+            { text: '支付插件', link: '/arch/pay-plugin' },
             { text: 'goose 插件（数据库迁移）', link: '/arch/goose-plugin' },
             { text: '微服务规划', link: '/arch/microservice' },
             { text: '可观测性', link: '/arch/observability' },
