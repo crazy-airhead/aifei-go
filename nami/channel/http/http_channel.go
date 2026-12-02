@@ -2,6 +2,7 @@
 package http
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -163,10 +164,24 @@ func (hc *HttpChannel) buildBodyRequest(ctx *nami.Context, callURL, contentType 
 	return hc.buildFormRequest(ctx, callURL)
 }
 
+// buildFormRequest assembles a form-urlencoded request. A body entity takes
+// priority over args (对照 solon 6d51e96f63「form 提交不支持实体」): the entity
+// expands into form fields — object entries become key/values (nil values
+// skipped, composite values rendered as JSON text); non-object bodies
+// contribute no fields. Args coexisting with a body already ride the query
+// string (see Call), so the form carries the entity alone.
 func (hc *HttpChannel) buildFormRequest(ctx *nami.Context, callURL string) (*http.Request, error) {
 	form := nurl.Values{}
-	for k, v := range ctx.Args {
-		form.Set(k, fmt.Sprintf("%v", v))
+	if ctx.Body != nil {
+		for k, v := range bodyFormMap(ctx.Body) {
+			if s, ok := formFieldValue(v); ok {
+				form.Set(k, s)
+			}
+		}
+	} else {
+		for k, v := range ctx.Args {
+			form.Set(k, fmt.Sprintf("%v", v))
+		}
 	}
 
 	body := form.Encode()
@@ -176,6 +191,44 @@ func (hc *HttpChannel) buildFormRequest(ctx *nami.Context, callURL string) (*htt
 	}
 	req.Header.Set(nami.HeaderContentType, nami.FormURLEncodedValue)
 	return req, nil
+}
+
+// bodyFormMap expands a body entity into form fields: JSON objects give their
+// entries (bean bodies go through a JSON round-trip — the ONode.ofBean
+// counterpart); arrays/scalars contribute nothing (upstream adds no fields
+// for a non-object body).
+func bodyFormMap(body any) map[string]any {
+	if m, ok := body.(map[string]any); ok {
+		return m
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil
+	}
+	return m
+}
+
+// formFieldValue renders a form field value as a string (ONode.getString()
+// counterpart): strings pass through, everything else renders as its JSON
+// text where possible (numbers/bools stringify identically, composites
+// become JSON); non-marshalable values fall back to %v. Nil values are
+// skipped.
+func formFieldValue(v any) (string, bool) {
+	switch t := v.(type) {
+	case nil:
+		return "", false
+	case string:
+		return t, true
+	default:
+		if b, err := json.Marshal(t); err == nil {
+			return string(b), true
+		}
+		return fmt.Sprintf("%v", t), true
+	}
 }
 
 func appendQueryString(baseURL string, args map[string]any) string {

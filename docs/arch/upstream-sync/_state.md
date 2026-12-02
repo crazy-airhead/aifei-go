@@ -18,7 +18,7 @@
     "path": "/Users/airhead/WorkSpace/aifei/upstream/solon",
     "upstream": "origin/main",
     "baseline": "c362998cb2",
-    "baseline_note": "2026-12-02 四扫推进（前基线 fe48bb91a6）；本轮 23 提交：solon 4.2.0 于 2026-11-30 正式发版（c362998cb2 即发版提交）+ solon-ai 插件清单同步（镜像 solon-ai 变更，不重复评）+ SimpleScheduler misfix/SnelUtil 松匹配/httputils reactive（均 ⚪/🟡 对 Go）。⚠ 2026-10-14 上游目录重构：nami 移至顶层 nami-projects/。遗留开放项：PlantUML 选项化(P2)、nami form 实体(P2)",
+    "baseline_note": "2026-12-02 四扫推进（前基线 fe48bb91a6）；本轮 23 提交：solon 4.2.0 于 2026-11-30 正式发版（c362998cb2 即发版提交）+ solon-ai 插件清单同步（镜像 solon-ai 变更，不重复评）+ SimpleScheduler misfix/SnelUtil 松匹配/httputils reactive（均 ⚪/🟡 对 Go）。⚠ 2026-10-14 上游目录重构：nami 移至顶层 nami-projects/。遗留开放项：PlantUML 选项化(P2)（nami form 实体已于 2026-12-02 落地）",
     "analyzed_at": "2026-12-02",
     "last_report": "2026-12-02.md"
   },

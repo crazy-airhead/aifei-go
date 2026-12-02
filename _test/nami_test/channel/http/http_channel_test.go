@@ -125,6 +125,77 @@ func TestPostFormBody(t *testing.T) {
 	}
 }
 
+// form-urlencoded with a body entity: the entity expands into form fields
+// (对照 solon 6d51e96f63「form 提交不支持实体」); coexisting args ride the
+// query string and never enter the form body.
+func TestPostFormEntityBody(t *testing.T) {
+	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		if r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+			t.Errorf("Content-Type = %q", r.Header.Get("Content-Type"))
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("ParseForm: %v", err)
+		}
+		// PostForm = body only; Form merges the query string in.
+		if got := r.PostForm.Get("name"); got != "noear" {
+			t.Errorf("form name = %q, want noear", got)
+		}
+		if got := r.PostForm.Get("age"); got != "18" {
+			t.Errorf("form age = %q, want 18", got)
+		}
+		if len(r.PostForm) != 2 {
+			t.Errorf("form fields = %v, want exactly name+age (args must not enter the body)", r.PostForm)
+		}
+		if got := r.URL.Query().Get("q"); got != "x" {
+			t.Errorf("query q = %q, want x (args must ride the query string)", got)
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	type namiform struct {
+		Name string `json:"name"`
+		Age  int    `json:"age"`
+	}
+
+	rst, err := newClient(t, http.New()).Action(nami.MethodPost).URL(srv.URL).
+		CallOrThrow(map[string]string{nami.HeaderContentType: nami.FormURLEncodedValue},
+			map[string]string{"q": "x"}, namiform{Name: "noear", Age: 18})
+	if err != nil {
+		t.Fatalf("CallOrThrow: %v", err)
+	}
+	if rst.Code() != nethttp.StatusOK {
+		t.Fatalf("status = %d", rst.Code())
+	}
+}
+
+// Map bodies expand directly: nil values are skipped, composite values
+// render as their JSON text (ONode.getString() counterpart).
+func TestPostFormEntityMapBody(t *testing.T) {
+	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("ParseForm: %v", err)
+		}
+		if _, ok := r.Form["empty"]; ok {
+			t.Errorf("nil value must be skipped, form = %v", r.Form)
+		}
+		if got := r.Form.Get("tags"); got != `["a","b"]` {
+			t.Errorf("form tags = %q, want [\"a\",\"b\"] (JSON text)", got)
+		}
+		if got := r.Form.Get("flag"); got != "true" {
+			t.Errorf("form flag = %q, want true", got)
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	body := map[string]any{"tags": []string{"a", "b"}, "flag": true, "empty": nil}
+	if _, err := newClient(t, http.New()).Action(nami.MethodPost).URL(srv.URL).
+		CallOrThrow(map[string]string{nami.HeaderContentType: nami.FormURLEncodedValue}, nil, body); err != nil {
+		t.Fatalf("CallOrThrow: %v", err)
+	}
+}
+
 func TestNon2xx(t *testing.T) {
 	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		w.WriteHeader(nethttp.StatusNotFound)
