@@ -26,7 +26,7 @@
     "path": "/Users/airhead/WorkSpace/aifei/upstream/solon-ai",
     "upstream": "origin/main",
     "baseline": "0ac60da50",
-    "baseline_note": "2026-12-02 四扫推进（前基线 cf373d307）；本轮 11-09→11-30 共 99 提交，**4.2.0 已于 11-30 发版（发版点=main HEAD 0ac60da50 版本提交；项目发版形态为版本提交、tag 后补——v4.1.1 同形态）**，本轮区间终点即发版点。八主题：RAG 过滤四修（SQL LIKE/ES lk Go 解析器无算子免疫 ✅、Milvus 无后端 ⚪、Weaviate 转义 Go 同族变体缺陷 🟢 P2 weaviate.go:215）、子代理系统（generate 动态创建被撤——Go GenerateTalent 静态形态被背书 🟡）、.gitignore 感知扫描（Go mount 无感知 🟢 P2-low）、file/terminal 编码（read 4KB 探测思路适用 Go file talent 🟢 P2-low file.go:90-107）、MCP serverInfo（Go client.go:228-245 已有 ✅）、HistoryMode 历史策略 ❓、zvec 后端 🟡、IM 域 churn ❓（观望条件已满足，是否立项拍板）。跨轮未落地 P1×3/P2×3 重申",
+    "baseline_note": "2026-12-02 四扫推进（前基线 cf373d307）；本轮 11-09→11-30 共 99 提交，**4.2.0 已于 11-30 发版（发版点=main HEAD 0ac60da50 版本提交；项目发版形态为版本提交、tag 后补——v4.1.1 同形态；tag v4.2.0 已于 12-02 核实打上，指向 0ac60da50，发版形态判断无误）**，本轮区间终点即发版点。八主题：RAG 过滤四修（SQL LIKE/ES lk Go 解析器无算子免疫 ✅、Milvus 无后端 ⚪、Weaviate 转义 Go 同族变体缺陷 🟢 P2 weaviate.go:215）、子代理系统（generate 动态创建被撤——Go GenerateTalent 静态形态被背书 🟡）、.gitignore 感知扫描（Go mount 无感知 🟢 P2-low）、file/terminal 编码（read 4KB 探测思路适用 Go file talent 🟢 P2-low file.go:90-107）、MCP serverInfo（Go client.go:228-245 已有 ✅）、HistoryMode 历史策略 ❓、zvec 后端 🟡、IM 域 churn ❓（观望条件已满足，是否立项拍板）。跨轮未落地 P1×3/P2×3 重申",
     "analyzed_at": "2026-12-02",
     "last_report": "2026-12-02.md"
   },
