@@ -351,15 +351,18 @@ func (e *Engine) Handle(ctx context.Context, input *HarnessInput) *InputOutcome 
 		ext.OnInput(e, session, input)
 	})
 
-	// 门禁：hitl-pending / busy
+	// 门禁：hitl-pending / busy（豁免口径对标 SessionControl.admit——决策回流
+	// 与忙碌命令在挂起/忙态旁放行）
 	decisionFlow := input.isDecisionFlow()
+	busyCommand := e.commandRunnableWhenBusy(input.Text)
 	st := session.Status(e.taskTalent.runningCount(session.ID))
-	if st.PendingHitl > 0 && !decisionFlow {
+	if st.PendingHitl > 0 && !decisionFlow && !busyCommand {
 		return e.rejected(RejectHitlPending, fmt.Sprintf(
 			"有 %d 项工具调用等待审批，请先通过审批决策（approve/reject/skip）继续", st.PendingHitl))
 	}
-	busyNow := st.Busy || st.Admitting
-	if busyNow && !decisionFlow && !e.commandRunnableWhenBusy(input.Text) {
+	// 忙态含积压未清（对标 hasPendingBacklog——补位窗口的新输入不许插队，先进先出）
+	busyNow := st.Busy || st.Admitting || session.backlogLen() > 0
+	if busyNow && !decisionFlow && !busyCommand {
 		switch {
 		case input.Program || input.Busy == BusyReject:
 			return e.rejected(RejectBusy, "会话正忙，本次为程序输入/拒绝策略，未受理")
@@ -375,8 +378,15 @@ func (e *Engine) Handle(ctx context.Context, input *HarnessInput) *InputOutcome 
 	}
 
 	session.admitHold()
+	wasBusy := busyNow
 	out := e.assemble(ctx, session, input)
 	if !out.IsTask() {
+		session.admitRelease()
+	} else if wasBusy && busyCommand {
+		// 忙碌命令旁路开出的任务轮：标记 beside-running 并当场收口受理保持
+		// （宿主不开流按 busy 拒绝——上游 dispositionOf 同款；保持若不释放
+		// 会堵住后续输入的受理窗口）
+		out.BesideRunning = true
 		session.admitRelease()
 	}
 	return out
@@ -444,7 +454,7 @@ func (e *Engine) Interrupt(sessionID string, mode InterruptMode) *InterruptResul
 	e.forEachExtension(func(ext Extension) {
 		ext.OnSessionInterrupt(e, session, mode)
 	})
-	rs, gen := session.claimRun()
+	rs, gen := session.claimRun(mode != InterruptPreemptStream)
 	res := &InterruptResult{CancelGeneration: gen}
 	if rs != nil {
 		rs.cancel()
@@ -520,7 +530,8 @@ func (e *Engine) IsQuiescent() bool {
 	}
 	e.mu.Unlock()
 	for _, s := range list {
-		if s.Status(e.taskTalent.runningCount(s.ID)).IsOccupied() {
+		// 积压未清视同占用（对标 isIdle 的 hasPendingBacklog——补位窗口不回收）
+		if s.Status(e.taskTalent.runningCount(s.ID)).IsOccupied() || s.backlogLen() > 0 {
 			return false
 		}
 	}

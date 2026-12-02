@@ -163,12 +163,15 @@ func (s *Session) attachRun(rs *runState) bool {
 func (s *Session) detachRun() { s.run.Store(nil) }
 
 // claimRun 中断两阶段一：原子摘除当前运行 + 推进 cancel 代际（对标
-// SessionRuns.claim——generation 递增使后续老代际操作失效）。返回被摘运行
-// （无活跃运行返回 nil，gen 已推进）。
-func (s *Session) claimRun() (*runState, int64) {
+// SessionRuns.claim——generation 递增使后续老代际操作失效）。Preempt 让位
+// 语义不推进代际（上游 PREEMPT_STREAM 同款）。返回被摘运行（无活跃运行时
+// rs 为 nil）。
+func (s *Session) claimRun(advance bool) (*runState, int64) {
 	rs := s.run.Swap(nil)
-	gen := s.cancelGen.Add(1)
-	return rs, gen
+	if advance {
+		return rs, s.cancelGen.Add(1)
+	}
+	return rs, s.cancelGen.Load()
 }
 
 // currentRun 只读取运行态。

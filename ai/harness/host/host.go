@@ -157,6 +157,14 @@ func (h *Host) route(tenant string, e *harness.Engine, out *harness.InputOutcome
 	}
 	switch out.Kind {
 	case harness.OutcomeTask:
+		if out.BesideRunning {
+			// 忙碌命令旁路开出的任务轮：不开流，按 busy 拒绝（上游
+			// dispositionOf 同款）
+			if h.sink != nil && h.sink.OnRejected != nil {
+				h.sink.OnRejected(tenant, sessionID, string(harness.RejectBusy), "会话正忙，忙碌命令不能触发新任务")
+			}
+			return &SubmitResult{Disposition: DispRejected, HTTPStatus: 409, Outcome: out}
+		}
 		if h.sink != nil && h.sink.OnAdmitted != nil {
 			h.sink.OnAdmitted(tenant, sessionID, harness.InputOrigin{})
 		}
@@ -246,6 +254,18 @@ func (p *EnginePool) Get(key string) (*harness.Engine, error) {
 	p.lastUse[key] = time.Now()
 	p.mu.Unlock()
 	return e, nil
+}
+
+// Warmup 预热（按 key 预建引擎，首输入免惰建延迟；返回失败数——对标
+// HarnessHost.warmup）。
+func (p *EnginePool) Warmup(keys ...string) int {
+	failed := 0
+	for _, key := range keys {
+		if _, err := p.Get(key); err != nil {
+			failed++
+		}
+	}
+	return failed
 }
 
 // CloseIdle 回收静默引擎（空闲超过 olderThan 且 IsQuiescent；返回关闭数）。

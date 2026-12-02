@@ -28,6 +28,10 @@ type RunResult struct {
 	HitlCards []HitlCard
 	// SessionID 运行所属会话。
 	SessionID string
+
+	// ran 运行体确曾执行（attachRun 成功）——afterRun 只对真正运行过的
+	// 请求收口（未运行即 Cancelled 的不摘运行态、不清场）。
+	ran bool
 }
 
 // Suspended 是否以挂起收尾（有待审批卡片）。
@@ -100,7 +104,10 @@ func (r *RunRequest) ensureRun(sink agent.EventSink) {
 			defer close(r.done)
 			r.result = r.execute(sink)
 			// 终态收口：摘运行态 + 结束轮清场 + backlog 依序补位
-			r.e.afterRun(r.session, r.plan, r.result)
+			// （未运行的请求不收口——摘别人的运行态）
+			if r.result.ran {
+				r.e.afterRun(r.session, r.plan, r.result)
+			}
 		}()
 	})
 }
@@ -113,9 +120,13 @@ func (r *RunRequest) execute(sink agent.EventSink) *RunResult {
 	runCtx, cancel := context.WithCancel(context.Background())
 	rs := &runState{ctx: runCtx, cancel: cancel, origin: r.plan.origin, start: time.Now()}
 	if !r.session.attachRun(rs) {
+		// 运行位被占（宿主降级轮/竞态）：受理保持一并收口；ran 不置位——
+		// 收口循环跳过 afterRun（运行位属于在跑的那一轮，不能摘）
+		r.session.admitRelease()
 		return &RunResult{Cancelled: true, SessionID: r.session.ID}
 	}
 	r.session.admitRelease()
+	result.ran = true
 
 	ag, err := r.e.buildAgentFor(r.session, r.plan)
 	if err != nil {

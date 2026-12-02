@@ -142,6 +142,10 @@ type InputOutcome struct {
 	Position int          // DEFERRED 的队列位（1 起）
 	Cards    []HitlCard   // HITL 未决卡片
 	Request  *RunRequest  // TASK 的运行句柄
+
+	// BesideRunning 忙碌命令旁路开出的任务轮（对标 isBesideRunning——宿主
+	// 不开流，按 busy 拒绝；引擎面直用者 Await 会得到取消收口）。
+	BesideRunning bool
 }
 
 // IsTask 是否受理。
