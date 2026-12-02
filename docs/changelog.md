@@ -2,6 +2,16 @@
 
 > Aifei-Go 演进时间线，按版本倒序。本仓库为 Go workspace 多模块架构，所有库模块**锁步发布**（`scripts/tag.sh` 统一打 `<mod>/vX.Y.Z` tag），下文版本号即锁步版本。
 
+## v1.3.0 · 2026-12-02
+
+**34 模块锁步**（[plugins/goose](/guide/goose) 自 v0 维护线迁入 master 后首次以舰队版本发布）：
+
+- [ai/harness](/guide/ai-harness)：按 solon-ai 4.2.0 终态整体重写 —— 统一 `Handle()` 受理门禁 + assemble 管线、Session 运行时（运行态 / 挂起 / 审批卡片 / backlog 补位）、HITL 三策略卡片流、`task_*` 四工具子任务调度（嵌套守护 / 并发上限排队 / 超长结果落盘）、扩展五钩子生命周期、`host/` 部署面（多租户引擎缝 / Submit 六形态 / 事件流桥）；`generate` 已随上游 4.2.0 移除
+- **迁移审计修复**：受理门禁四缺口 + afterRun 误摘运行态、多积压排水活锁、工具组 `*`（公有组，不含 task）与 `**`（完整组，含 task / hitl）语义区分、StopLoop 对 `task_wait` 无参收集的确定性误报豁免
+- [db](/guide/db)：事务 panic 路径显式回滚（对照 aifei 49ee7bf）
+- [flow](/guide/flow)：`Context` 新增 `Data()` / `SerData()` / `ToJSONData()`，对齐 solon-flow 上游
+- [nami](/guide/nami)：form-urlencoded 实体提交
+
 ## v1.2.0 · 2026-10-11
 
 **全仓锁步 v1.2.0**（上一轮 v1.1.0 仅覆盖 5 个 AI 模块、存量模块停在 v1.0.3，本次归一）：
