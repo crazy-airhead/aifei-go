@@ -54,7 +54,8 @@ func WithStrictToolName(strict bool) ServerOption {
 }
 
 // WithSecurityValidator HTTP 请求安全钩子（默认放行；Java
-// ServerTransportSecurityValidator.NOOP 对应物）——拒绝时整请求 403。
+// ServerHttpHeaderValidator.NOOP 对应物——4.2.0 由 ServerTransportSecurityValidator
+// 更名而来）——拒绝时整请求 403。
 func WithSecurityValidator(fn func(*http.Request) error) ServerOption {
 	return func(s *Server) {
 		if fn != nil {

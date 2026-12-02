@@ -309,6 +309,54 @@ func TestReActStopLoopDetect(t *testing.T) {
 	}
 }
 
+// TestReActStopLoopExcludeTools 排除缝：被排除工具的同参重复不构成动作身份，
+// 超阈值也不注入自纠提示（回归锚：harness task_wait 无参逐个收结果，参数恒
+// {}，指纹恒定——不豁免即确定性误报）。
+func TestReActStopLoopExcludeTools(t *testing.T) {
+	tc := toolCallJSON("call_w", "collect_next", `{"batch":"b1"}`)
+	srv := newScripted(t,
+		scriptedResp{body: tc},
+		scriptedResp{body: tc},
+		scriptedResp{body: tc},
+		scriptedResp{body: tc},
+		scriptedResp{body: chatJSON("收集完成")})
+
+	var calls int32
+	tool := ai.NewTool("collect_next").
+		Desc("逐个收集后台结果").
+		StringParam("batch", "批次", true).
+		Handler(func(ctx context.Context, args map[string]any) (any, error) {
+			atomic.AddInt32(&calls, 1)
+			return "结果", nil
+		}).
+		Build()
+
+	a, err := react.NewBuilder(agentModel(t, srv)).
+		Name("loopx").
+		InterceptorAdd(react.NewStopLoopInterceptor().ExcludeTools("collect_next")).
+		ToolAdd(tool).
+		Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	resp, err := a.Prompt("收集").Call()
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if calls != 4 {
+		t.Fatalf("工具调用 = %d，期望 4（不应被自纠提示打断）", calls)
+	}
+	if got := resp.Content(); got != "收集完成" {
+		t.Fatalf("Content = %q", got)
+	}
+	for n := 0; n < srv.count(); n++ {
+		if strings.Contains(bodyString(t, srv.request(t, n)), "检测到潜在循环") {
+			t.Fatalf("被排除工具的同参重复不应触发自纠提示（请求 %d）", n)
+		}
+	}
+}
+
 // TestReActToolRetryPhysical 物理失败重试：前两次失败、第三次成功。
 func TestReActToolRetryPhysical(t *testing.T) {
 	srv := newScripted(t,

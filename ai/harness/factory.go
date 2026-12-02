@@ -14,12 +14,15 @@ import (
 	"github.com/crazy-airhead/aifei-go/log"
 )
 
-// 工具组常量（Java TOOL_ALL_PUBLIC/TOOL_PI 的 Go 收窄版；* = 全部公开工具，
-// ** = 全部（含管理类），pi = 读/写/执行最小集）。
+// 工具组常量（Java TOOL_ALL_PUBLIC/TOOL_ALL_FULL/TOOL_PI 的 Go 收窄版）：
+// * = 全部公开工具——不含 task/hitl 私有域（4.2.0 ToolName 语义：task 是
+// 委派私器，`*`≠`**`）；** = 公开 + 私有（task 组 + hitl 挂载标记）；
+// pi = 读/写/执行最小集。
 var (
 	toolAllPublic = []string{"read", "write", "glob", "zip", "unzip", "shell", "python", "nodejs",
-		"clock", "apply-diff", "apply-patch", "webfetch", "websearch", "task"}
-	toolPi = []string{"read", "write", "shell"}
+		"clock", "apply-diff", "apply-patch", "webfetch", "websearch"}
+	toolAllFull = append(append([]string{}, toolAllPublic...), "task", "hitl")
+	toolPi      = []string{"read", "write", "shell"}
 )
 
 // taskToolGroup task 工具组展开（对标 ToolName.task → {task, task_start,
@@ -120,7 +123,9 @@ func (e *Engine) GetAgentBuilder(def *AgentDefinition, sessionModel string) *rea
 	if e.compressionInterceptor != nil {
 		builder.InterceptorAdd(e.compressionInterceptor)
 	}
-	builder.InterceptorAdd(react.NewStopLoopInterceptorOf(3, 8))
+	// StopLoop 默认豁免 task_wait：无参逐个收结果参数恒 {}，指纹恒定，入窗会对
+	// 正常后台收集流造成确定性误报（等待/收集类调用不构成动作身份）
+	builder.InterceptorAdd(react.NewStopLoopInterceptorOf(3, 8).ExcludeTools(ToolTaskWait))
 
 	// 子代理权限守卫（非主代理：DENY⇒拒绝，ASK⇒同样拒绝——无人值守面；
 	// 主代理依赖 HITL 挂起链）
@@ -197,13 +202,15 @@ func isReservedToolName(name string) bool {
 	return name == "hitl" || isTaskTool(name)
 }
 
-// expandToolNames 通配展开（** 全量 / * 公开 / pi 最小集 / task 组展开；
-// 其余原样）。
+// expandToolNames 通配展开（** 完整组含私有 / * 公开组不含 task / pi 最小集 /
+// task 组展开；其余原样）。
 func expandToolNames(tools []string) []string {
 	var out []string
 	for _, t := range tools {
 		switch t {
-		case "**", "*":
+		case "**":
+			out = append(out, toolAllFull...)
+		case "*":
 			out = append(out, toolAllPublic...)
 		case "pi":
 			out = append(out, toolPi...)

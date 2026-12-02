@@ -208,9 +208,10 @@ func NewEngine(opts ...Option) (*Engine, error) {
 		c.MaxContextRatio = 0.75
 	})
 
-	// 缺省工具集
+	// 缺省工具集（* 公开组不含 task——4.2.0 语义；主代理便捷缺省显式补
+	// task 保住委派能力。上游 options.tools 缺省为空、由宿主配置决定）
 	if len(e.defaultTools) == 0 {
-		e.defaultTools = []string{"*"}
+		e.defaultTools = []string{"*", "task"}
 	}
 
 	// 扩展 attach（构建期一次性；失败 fail-fast——上游 onAttach 同语义）
@@ -325,6 +326,14 @@ func (e *Engine) SetSessionCWD(sessionID, dir string) {
 // （closed/owner/hitl-pending/busy）→ assemble 管线。ctx 仅约束受理过程
 // （运行体独立 ctx——上游 engine 自持 executor 的 Go 对应）。
 func (e *Engine) Handle(ctx context.Context, input *HarnessInput) *InputOutcome {
+	return e.handle(ctx, input, false)
+}
+
+// handle 受理实现。fromDrain 标记 afterRun 补位循环的内部旁路：弹出的队首
+// 本身就是队列顺序，「积压未清不许插队」子句只拦外部新输入——否则多积压
+// 时弹出后余量仍非空、busyNow 恒真，弹出的输入被反复塞回（排水活锁）。
+// 其余门禁（closed/owner/hitl-pending/活跃运行/受理在途）全量适用。
+func (e *Engine) handle(ctx context.Context, input *HarnessInput, fromDrain bool) *InputOutcome {
 	if input == nil {
 		return &InputOutcome{Kind: OutcomeIgnored}
 	}
@@ -360,8 +369,9 @@ func (e *Engine) Handle(ctx context.Context, input *HarnessInput) *InputOutcome 
 		return e.rejected(RejectHitlPending, fmt.Sprintf(
 			"有 %d 项工具调用等待审批，请先通过审批决策（approve/reject/skip）继续", st.PendingHitl))
 	}
-	// 忙态含积压未清（对标 hasPendingBacklog——补位窗口的新输入不许插队，先进先出）
-	busyNow := st.Busy || st.Admitting || session.backlogLen() > 0
+	// 忙态含积压未清（对标 hasPendingBacklog——补位窗口的新输入不许插队，先进先出；
+	// 补位循环自身的弹出走 fromDrain 旁路，见 handle 注释）
+	busyNow := st.Busy || st.Admitting || (!fromDrain && session.backlogLen() > 0)
 	if busyNow && !decisionFlow && !busyCommand {
 		switch {
 		case input.Program || input.Busy == BusyReject:

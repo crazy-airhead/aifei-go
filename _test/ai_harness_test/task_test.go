@@ -225,14 +225,20 @@ func (r *routedFake) anyRequestContains(substr string) bool {
 }
 
 // TestHarnessTaskNestedGuard 嵌套守护：串行子任务内的 task 调用被拒绝，
-// 子代理以普通结果继续完成，外层照常收口。
+// 子代理以普通结果继续完成，外层照常收口。子代理须显式配 task（`*` 公开组
+// 不含 task——4.2.0 语义；守护防的就是这种显式配置，general 缺省已不带）。
 func TestHarnessTaskNestedGuard(t *testing.T) {
 	r := newRoutedFake(t,
-		[]string{toolCallJSON("task", `{"agent_name":"general","prompt":"外层活"}`),
+		[]string{toolCallJSON("task", `{"agent_name":"tasker","prompt":"外层活"}`),
 			finalJSON("外层完成")},
-		[]string{toolCallJSON("task", `{"agent_name":"general","prompt":"里层活"}`),
+		[]string{toolCallJSON("task", `{"agent_name":"tasker","prompt":"里层活"}`),
 			finalJSON("里层收到拒绝，直接完成")})
 	e := newRoutedEngine(t, r.model(t), harness.WithDefaultTools("task"))
+	e.AgentManager().AddAgentIfAbsent(harness.NewDefinitionBuilder("tasker").
+		Description("显式配了 task 的试探代理").
+		SystemPrompt("你是全能执行专家（测试定制：被显式配了 task 工具）。").
+		ToolsAdd("task").
+		Build())
 
 	text, err := e.HandleText(context.Background(), "main", "外层")
 	if err != nil || text != "外层完成" {
@@ -267,6 +273,45 @@ func TestHarnessTaskStartWait(t *testing.T) {
 	if len(obs) == 0 || !strings.Contains(obs[len(obs)-1], `status="done"`) ||
 		!strings.Contains(obs[len(obs)-1], "后台完成") {
 		t.Fatalf("task_wait 观察应含结果包裹：%v", obs)
+	}
+}
+
+// TestHarnessTaskWaitNoLoopFalsePositive 无参 task_wait 逐个收集不得触发
+// StopLoop 自纠提示：等待/收集类调用参数恒 {}、指纹恒定，不构成动作身份
+// （引擎默认豁免 task_wait；不豁免则收集 ≥3 个结果即注入 Loop Detected）。
+func TestHarnessTaskWaitNoLoopFalsePositive(t *testing.T) {
+	r := newRoutedFake(t,
+		[]string{
+			toolCallJSON("task_start", `{"agent_name":"general","prompt":"任务A"}`),
+			toolCallJSON("task_start", `{"agent_name":"general","prompt":"任务B"}`),
+			toolCallJSON("task_wait", `{}`),
+			toolCallJSON("task_wait", `{}`),
+			toolCallJSON("task_wait", `{}`),
+			toolCallJSON("task_wait", `{}`),
+			finalJSON("全部收集完成")},
+		[]string{finalJSON("后台完成A"), finalJSON("后台完成B")})
+	e := newRoutedEngine(t, r.model(t), harness.WithDefaultTools("task"))
+
+	text, err := e.HandleText(context.Background(), "main", "并行收集")
+	if err != nil || text != "全部收集完成" {
+		t.Fatalf("端到端：%q %v", text, err)
+	}
+	if r.anyRequestContains("检测到潜在循环") {
+		t.Fatal("无参 task_wait 收集流不应触发 Loop Detected 误报")
+	}
+	// 前两次等待各收集一个结果（观察随历史在后续请求重复出现，按 task_id
+	// 去重），后两次无待收任务直接回文案
+	idAttr := regexp.MustCompile(`task_id="(task-[0-9a-f]+)"`)
+	ids := map[string]bool{}
+	for _, o := range r.taskObservations() {
+		if strings.Contains(o, `status="done"`) {
+			for _, m := range idAttr.FindAllStringSubmatch(o, -1) {
+				ids[m[1]] = true
+			}
+		}
+	}
+	if len(ids) != 2 {
+		t.Fatalf("应恰好收集 2 个不同后台任务：%v", ids)
 	}
 }
 

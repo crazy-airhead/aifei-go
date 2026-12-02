@@ -5,6 +5,7 @@ package harness
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"time"
 
@@ -179,17 +180,28 @@ func (e *Engine) afterRun(s *Session, plan *runPlan, result *RunResult) {
 		log.Warn("harness: session %s run failed: %v", s.ID, result.Err)
 	}
 
-	// backlog 依序补位：出队 → Handle → 运行（串行链，直到队空）
+	// backlog 依序补位：出队 → handle(fromDrain 旁路) → 运行（串行链，直到队空）
 	for {
 		next := s.popBacklog()
 		if next == nil {
 			return
 		}
-		out := e.Handle(context.Background(), next)
+		out := e.handle(context.Background(), next, true)
 		if out.IsTask() && out.Request != nil {
 			out.Request.ensureRun(nil)
 			<-out.Request.done
 			// 循环继续：afterRun（该次运行的）再次进入本函数
+			continue
 		}
+		if out.Kind == OutcomeDeferred {
+			// 竞态退回（外部输入先占了运行位/受理在途）：有活跃运行时其
+			// afterRun 会再次驱动补位，本轮让位；仅受理在途（微秒级、且
+			// 不产生运行的可能）时让出时间片重试，避免积压滞留无人驱动
+			if s.currentRun() != nil {
+				return
+			}
+			runtime.Gosched()
+		}
+		// REPLY/REJECTED/IGNORED：输入已消费，继续下一条
 	}
 }

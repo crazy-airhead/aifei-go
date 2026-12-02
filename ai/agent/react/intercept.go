@@ -24,6 +24,7 @@ type StopLoopInterceptor struct {
 
 	maxRepeatCount int
 	windowSize     int
+	excludeTools   map[string]bool
 }
 
 // NewStopLoopInterceptor 缺省（3 次重复 / 8 窗口——稍微放大窗口，增加容错）。
@@ -44,6 +45,24 @@ func NewStopLoopInterceptorOf(maxRepeatCount, windowSize int) *StopLoopIntercept
 		windowSize = maxRepeatCount
 	}
 	return &StopLoopInterceptor{maxRepeatCount: maxRepeatCount, windowSize: windowSize}
+}
+
+// ExcludeTools 追加不参与循环检测的工具名（链式）：被排除调用的指纹不入窗、
+// 不构成动作身份（一轮调用全被排除则该轮不计数）。用于等待/收集类工具——
+// 如 task_wait 无参逐个收结果，参数恒定，指纹恒 tool:task_wait|args:{}，
+// 入窗会对正常收集流造成确定性误报。
+func (i *StopLoopInterceptor) ExcludeTools(names ...string) *StopLoopInterceptor {
+	if i.excludeTools == nil {
+		i.excludeTools = make(map[string]bool, len(names))
+	}
+	for _, name := range names {
+		i.excludeTools[name] = true
+	}
+	return i
+}
+
+func (i *StopLoopInterceptor) isExcluded(name string) bool {
+	return len(i.excludeTools) > 0 && i.excludeTools[name]
 }
 
 // OnReasonEnd 动作指纹入窗统计；超阈值时挂起自纠提示（由 OnActionEnd 在本轮
@@ -118,13 +137,20 @@ func (i *StopLoopInterceptor) clearPendingPrompt(trace *Trace) {
 }
 
 // generateNormalizedFingerprint 动作意图规范化指纹：工具名+规范化参数定义动作
-// 身份（调用 id 等协议字段不参与）；文本模式只跟踪 Action（普通文本直接结束
-// 任务，不构成动作循环）。
+// 身份（调用 id 等协议字段不参与）；被排除的工具调用不构成动作身份，全排除
+// 返回空串（不入窗）；文本模式只跟踪 Action（普通文本直接结束任务，不构成
+// 动作循环）。
 func (i *StopLoopInterceptor) generateNormalizedFingerprint(message *ai.AssistantMessage) string {
 	if len(message.ToolCalls) > 0 {
 		parts := make([]string, 0, len(message.ToolCalls))
 		for _, call := range message.ToolCalls {
+			if i.isExcluded(call.Name) {
+				continue
+			}
 			parts = append(parts, "tool:"+call.Name+"|args:"+i.canonicalArguments(&call))
+		}
+		if len(parts) == 0 {
+			return ""
 		}
 		return strings.Join(parts, "|")
 	}
@@ -154,7 +180,8 @@ func (i *StopLoopInterceptor) canonicalArguments(call *ai.ToolCall) string {
 }
 
 // canonicalTextAction 文本 Action 指纹：与 ActionTask 保持同一语义，只采用每个
-// 对象中的 name 与 arguments；无可解析对象时退回原文。
+// 对象中的 name 与 arguments（被排除的工具名跳过）；无可解析对象时退回原文，
+// 可解析但全被排除时返回空串（该轮不计数）。
 func (i *StopLoopInterceptor) canonicalTextAction(action string) string {
 	braceIdx := strings.IndexByte(action, '{')
 	if braceIdx < 0 {
@@ -163,18 +190,24 @@ func (i *StopLoopInterceptor) canonicalTextAction(action string) string {
 
 	decoder := json.NewDecoder(strings.NewReader(action[braceIdx:]))
 	var parts []string
+	parsed := 0
 	for {
 		var node map[string]any
 		if err := decoder.Decode(&node); err != nil {
 			break
 		}
+		parsed++
+		name := jsonScalarString(node["name"])
+		if i.isExcluded(name) {
+			continue
+		}
 		args, ok := node["arguments"].(map[string]any)
 		if !ok {
 			args = map[string]any{}
 		}
-		parts = append(parts, "tool:"+jsonScalarString(node["name"])+"|args:"+canonicalJSON(args))
+		parts = append(parts, "tool:"+name+"|args:"+canonicalJSON(args))
 	}
-	if len(parts) == 0 {
+	if parsed == 0 {
 		return action
 	}
 	return strings.Join(parts, "|")

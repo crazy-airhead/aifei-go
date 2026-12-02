@@ -203,7 +203,7 @@ func (c *EngineConfig) SetRoundingMode(mode string) {
 // GetCompressor returns the output compressor (默认 nil)。
 func (c *EngineConfig) GetCompressor() Compressor { return c.compressor }
 
-// SetCompressor sets the output compressor (预留扩展点，当前渲染管线未接线)。
+// SetCompressor sets the output compressor (编译期压缩静态文本，stat_parser 接线)。
 func (c *EngineConfig) SetCompressor(cp Compressor) { c.compressor = cp }
 
 // GetSourceFactory returns the source factory (默认 NewFileSource)。
