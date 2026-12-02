@@ -3,16 +3,16 @@ module github.com/crazy-airhead/aifei-go/_test/goose_test
 go 1.27
 
 require (
-	github.com/crazy-airhead/aifei-go/config v1.2.0
-	github.com/crazy-airhead/aifei-go/db v1.2.0
-	github.com/crazy-airhead/aifei-go/log v1.2.0
-	github.com/crazy-airhead/aifei-go/plugins/goose v1.2.0
+	github.com/crazy-airhead/aifei-go/config v1.3.0
+	github.com/crazy-airhead/aifei-go/db v1.3.0
+	github.com/crazy-airhead/aifei-go/log v1.3.0
+	github.com/crazy-airhead/aifei-go/plugins/goose v1.3.0
 	modernc.org/sqlite v1.62.0
 )
 
 require (
-	github.com/crazy-airhead/aifei-go/aifei v1.2.0 // indirect
-	github.com/crazy-airhead/aifei-go/enjoy v1.2.0 // indirect
+	github.com/crazy-airhead/aifei-go/aifei v1.3.0 // indirect
+	github.com/crazy-airhead/aifei-go/enjoy v1.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

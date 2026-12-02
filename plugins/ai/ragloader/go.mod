@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/PuerkitoBio/goquery v1.10.0
 	github.com/conductor-oss/markitdown v0.0.1
-	github.com/crazy-airhead/aifei-go/ai v1.2.0
+	github.com/crazy-airhead/aifei-go/ai v1.3.0
 	github.com/yuin/goldmark v1.7.11
 )
 
@@ -13,7 +13,7 @@ require (
 	github.com/JohannesKaufmann/dom v0.2.0 // indirect
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.3.3 // indirect
 	github.com/andybalholm/cascadia v1.3.3 // indirect
-	github.com/crazy-airhead/aifei-go/enjoy v1.2.0 // indirect
+	github.com/crazy-airhead/aifei-go/enjoy v1.3.0 // indirect
 	github.com/extrame/ole2 v0.0.0-20160812065207-d69429661ad7 // indirect
 	github.com/extrame/xls v0.0.1 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.8 // indirect

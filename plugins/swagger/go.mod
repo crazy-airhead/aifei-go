@@ -9,9 +9,9 @@ replace (
 )
 
 require (
-	github.com/crazy-airhead/aifei-go/aifei v1.2.0
-	github.com/crazy-airhead/aifei-go/config v1.2.0
-	github.com/crazy-airhead/aifei-go/log v1.2.0
+	github.com/crazy-airhead/aifei-go/aifei v1.3.0
+	github.com/crazy-airhead/aifei-go/config v1.3.0
+	github.com/crazy-airhead/aifei-go/log v1.3.0
 	github.com/swaggo/swag v1.16.6
 )
 

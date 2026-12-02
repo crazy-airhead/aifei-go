@@ -3,10 +3,10 @@ module github.com/crazy-airhead/aifei-go/ai/flow
 go 1.27
 
 require (
-	github.com/crazy-airhead/aifei-go/ai v1.2.0
-	github.com/crazy-airhead/aifei-go/dami v1.2.0
-	github.com/crazy-airhead/aifei-go/enjoy v1.2.0
-	github.com/crazy-airhead/aifei-go/flow v1.2.0
+	github.com/crazy-airhead/aifei-go/ai v1.3.0
+	github.com/crazy-airhead/aifei-go/dami v1.3.0
+	github.com/crazy-airhead/aifei-go/enjoy v1.3.0
+	github.com/crazy-airhead/aifei-go/flow v1.3.0
 )
 
 require gopkg.in/yaml.v3 v3.0.1 // indirect
