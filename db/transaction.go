@@ -60,6 +60,7 @@ func TransactionCtxWithID(configID string, ctx context.Context, fn func(ctx cont
 		return err
 	}
 	txCtx := withTx(ctx, tx)
+	defer rollbackOnPanic(tx)
 	if err := fn(txCtx); err != nil {
 		rollbackTx(tx)
 		return err
@@ -158,6 +159,7 @@ func TransactionOfCtxWithID[R any](configID string, ctx context.Context, fn func
 		return zero, err
 	}
 	txCtx := withTx(ctx, tx)
+	defer rollbackOnPanic(tx)
 	result, commit, err := runAtomDecision(txCtx, fn)
 	if err != nil || !commit {
 		rollbackTx(tx)
@@ -205,6 +207,18 @@ func beginTx(ctx context.Context, pool *sql.DB, opts []TxOption) (*sql.Tx, error
 func rollbackTx(tx *sql.Tx) {
 	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		log.Warn("db: transaction rollback error: %v", err)
+	}
+}
+
+// rollbackOnPanic rolls the owned transaction back when fn panics, then lets
+// the panic propagate unchanged (对照 aifei 49ee7bf「Error 保传播」：事务只回滚，
+// 不改写也不吞掉异常——Go 侧 panic 原值上抛，由上层 Recover 中间件/调用方处理)。
+// Only the transaction owner defers this; nested calls join the outer tx and
+// are covered by the outer owner's defer.
+func rollbackOnPanic(tx *sql.Tx) {
+	if r := recover(); r != nil {
+		rollbackTx(tx)
+		panic(r)
 	}
 }
 
