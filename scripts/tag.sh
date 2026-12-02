@@ -79,6 +79,7 @@ MODULES=(
   plugins/elasticsearch # github.com/crazy-airhead/aifei-go/plugins/elasticsearch (./plugins/elasticsearch/go.mod) → aifei, config, log
   plugins/xxljob  # github.com/crazy-airhead/aifei-go/plugins/xxljob  (./plugins/xxljob/go.mod)  → aifei, config, log
   plugins/flow    # github.com/crazy-airhead/aifei-go/plugins/flow    (./plugins/flow/go.mod)    → aifei, config, db, flow, log
+  plugins/goose   # github.com/crazy-airhead/aifei-go/plugins/goose   (./plugins/goose/go.mod)   → aifei, config, db, log
   plugins/ai/ragloader # github.com/crazy-airhead/aifei-go/plugins/ai/ragloader (./plugins/ai/ragloader/go.mod) → ai
   plugins/ai/ragrepo   # github.com/crazy-airhead/aifei-go/plugins/ai/ragrepo   (./plugins/ai/ragrepo/go.mod)   → ai, plugins/elasticsearch
   plugins/ai           # github.com/crazy-airhead/aifei-go/plugins/ai           (./plugins/ai/go.mod)           → ai, ai/agent, aifei, config, db, log, mcp, plugins/ai/ragloader
@@ -107,6 +108,7 @@ TEST_MODULES=(
   _test/flow_plugin_test
   _test/flow_test
   _test/generator_test
+  _test/goose_test
   _test/json_test
   _test/kafka_test
   _test/log_test

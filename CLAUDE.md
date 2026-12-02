@@ -11,11 +11,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # …) carry no tests and are listed only to compile-check them.
 go test ./ai ./ai/agent ./ai/flow ./ai/harness ./ai/loop ./aifei ./config ./dami ./db ./enjoy ./flow ./http ./json ./log ./mcp ./nami ./server ./sandbox \
          ./tools/generator ./tools/damigen \
-         ./plugins/ai ./plugins/ai/ragloader ./plugins/ai/ragrepo ./plugins/cache ./plugins/dami ./plugins/dataisolate ./plugins/flow ./plugins/kafka ./plugins/nacos ./plugins/storage ./plugins/swagger ./plugins/elasticsearch ./plugins/xxljob \
+         ./plugins/ai ./plugins/ai/ragloader ./plugins/ai/ragrepo ./plugins/cache ./plugins/dami ./plugins/dataisolate ./plugins/flow ./plugins/goose ./plugins/kafka ./plugins/nacos ./plugins/storage ./plugins/swagger ./plugins/elasticsearch ./plugins/xxljob \
          ./_test/json_test ./_test/log_test ./_test/config_test ./_test/dami_test \
          ./_test/server_test ./_test/nami_test ./_test/storage_test ./_test/swagger_test \
          ./_test/nacos_test ./_test/damigen_test ./_test/generator_test \
-         ./_test/dataisolate_test ./_test/db_test ./_test/cache_test ./_test/kafka_test ./_test/enjoy_test ./_test/flow_test ./_test/flow_plugin_test ./_test/ai_test ./_test/ai_agent_test ./_test/ai_flow_test ./_test/mcp_test ./_test/ai_plugin_test ./_test/sandbox_test ./_test/ai_harness_test ./_test/ai_loop_test
+         ./_test/dataisolate_test ./_test/db_test ./_test/cache_test ./_test/kafka_test ./_test/enjoy_test ./_test/flow_test ./_test/flow_plugin_test ./_test/ai_test ./_test/ai_agent_test ./_test/ai_flow_test ./_test/mcp_test ./_test/ai_plugin_test ./_test/sandbox_test ./_test/ai_harness_test ./_test/ai_loop_test ./_test/goose_test
 
 # Run tests for a single area (tests live under _test/<area>_test)
 go test ./_test/db_test
@@ -27,6 +27,7 @@ go test ./_test/generator_test
 go test ./_test/config_test
 go test ./_test/dami_test
 go test ./_test/flow_test
+go test ./_test/goose_test
 go test ./_test/sandbox_test
 
 # Run db integration tests (requires sqlite)
@@ -37,6 +38,9 @@ go test ./_test/cache_test
 
 # Run kafka integration tests (embedded franz-go kfake broker; no external kafka)
 go test ./_test/kafka_test
+
+# Run goose migration plugin tests (embedded sqlite; no external db)
+go test ./_test/goose_test
 
 # Run a single test
 go test ./enjoy -run TestOutputExpr
@@ -93,6 +97,7 @@ Each test area is its own Go module:
 | `_test/nacos_test` | `plugins/nacos` `NamiUpstream` (black-box) | — |
 | `_test/damigen_test` | `tools/damigen` dami-provider codegen (black-box) | — |
 | `_test/generator_test` | `tools/generator` schema→code (`MetaReader`, type mapping) (black-box) | `modernc.org/sqlite` |
+| `_test/goose_test` | `plugins/goose` 迁移插件（Config 加载、Goose 门面 Up/Down/Status/Raw 逃生舱、Plugin auto 启动收敛与 fail-fast、嵌入/磁盘迁移、MySQL DSN 检测）(black-box) | `modernc.org/sqlite` |
 | `_test/ai_test` | `ai` 消息/事件/工具/方言/流式 + `ai/rag`（SPI/切分器/检索辅助/三家搜索即仓储）+ `ai/talent` P5 四件（file 路径沙箱与二进制嗅探、sys 超时执行器与 Shell/Python/Nodejs/Clock、diff unified/patch 双工具含黄金怪癖、web 三格式抓取与 CF 穿透与 stub 仓储搜索）(black-box) | —（httptest 假服务回放） ；agui agent 事件流映射（supervisor-delta/委托状态机/工具三件/终态）；talents 零依赖批七件（HMAC 黄金/黑匣目录/记忆分词检索/mount 扫描/CODE.md 生成/data 键拼接） |
 | `_test/ai_agent_test` | `ai/agent` Agent base (`AgentBase` flow-node run, session/pending, team seam) + `ai/agent/simple` (call pipeline, retry-on-transport-error-only, session window, `OutputKey`, `OutputSchema`, stream forwarding) + `ai/agent/team` (Sequential 零 LLM 拓扑、Hierarchical 主管路由/错误阻断、Swarm 涌现池/信息素、copy-before-mutate、拦截器三层接线、feedback 挂起恢复、Looping 死循环检测) (black-box) | —（httptest 假 OpenAI 服务回放 JSON/SSE） ；team 五新协议 A2A/ContractNet/Blackboard/MarketBased/None（黄金场景搬译） |
 | `_test/ai_flow_test` | `ai/flow` AI 流编排 12 组件：chat_case1 链逐字执行、stream:true 冷启动句柄、D8 附件缓存、节点事件订阅、exclusive 网关 enjoy 条件、注册表与 P4/P5 桩 (black-box) | —（httptest 假 OpenAI 服务回放 JSON/SSE） |
@@ -149,6 +154,7 @@ This project uses a Go workspace (`go.work`) of independent modules, layered by 
 | Plugin | `…/aifei-go/plugins/storage` | `./plugins/storage` | aifei, config, log + `minio-go` |
 | Plugin | `…/aifei-go/plugins/swagger` | `./plugins/swagger` | aifei, config, log + `swaggo/swag` |
 | Plugin | `…/aifei-go/plugins/dataisolate` | `./plugins/dataisolate` | aifei, config, db, http, log, server + `github.com/ajitpratap0/GoSQLX` |
+| Plugin | `…/aifei-go/plugins/goose` | `./plugins/goose` | aifei, config, db, log + `pressly/goose/v3` |
 | Example | `_test/demo` | `./_test/demo` | core + db + generator + `modernc.org/sqlite` |
 | Example | `_test/db_test` | `./_test/db_test` | db + `modernc.org/sqlite` |
 | Example | `_test/cache_test` | `./_test/cache_test` | `miniredis` |
@@ -167,6 +173,7 @@ This project uses a Go workspace (`go.work`) of independent modules, layered by 
 | Example | `_test/nacos_test` | `./_test/nacos_test` | plugins/nacos |
 | Example | `_test/damigen_test` | `./_test/damigen_test` | tools/damigen |
 | Example | `_test/generator_test` | `./_test/generator_test` | tools/generator + `modernc.org/sqlite` |
+| Example | `_test/goose_test` | `./_test/goose_test` | plugins/goose + `modernc.org/sqlite` |
 | Example | `_test/ai_test` | `./_test/ai_test` | ai（消息/事件/工具/方言/流式 + `ai/rag` P4-a/b/c：Document/TextLoader/相似度工具/InMemory 生命周期、检索全参数矩阵、SnEL→enjoy 过滤迁移表、4 切分器+Pipeline（假 Tokenizer 对照/假嵌入主题切点）、PromptAugment/RepositoryTool（假 agent 循环回注+Reranker 重排）、`rag/search` 三家搜索即仓储（httptest 假回放各自响应/请求/鉴权头、APIKey 环境变量回退、嵌入重排覆盖原生得分、只读断言非 Storer）+ P5 talents 四件 `talent_{file,sys,diff,web}_test`（路径沙箱/二进制嗅探/超时执行器/黄金怪癖/CF 穿透/stub 仓储），黑盒；httptest 假服务回放 + 确定性假嵌入器） |
 | Example | `_test/ai_agent_test` | `./_test/ai_agent_test` | ai/agent（Agent 基座 + Simple + ReAct + Team：flow 图节点、会话/挂起、重试、流式转发、reason/action 循环与拦截器、多智能体三协议协作，黑盒；httptest 假服务回放） |
 | Example | `_test/ai_flow_test` | `./_test/ai_flow_test` | ai/flow（AI 流编排 12 组件：chat_case1 链逐字执行、冷启动流句柄、D8 附件缓存、节点事件、exclusive 网关 enjoy 条件，黑盒；httptest 假服务回放） |
@@ -186,6 +193,7 @@ Users can import individual modules without pulling unwanted dependencies:
 - `go get github.com/crazy-airhead/aifei-go/plugins/swagger` — knife4j-vue3 OpenAPI docs plugin (embedded UI, serves spec via swaggo/swag)
 - `go get github.com/crazy-airhead/aifei-go/plugins/kafka` — Kafka plugin (franz-go producer/consumer, multi-cluster, at-least-once Subscribe)
 - `go get github.com/crazy-airhead/aifei-go/plugins/dataisolate` — data isolation plugin (tenant isolation + row/column isolation; AST SQL rewriting via GoSQLX)
+- `go get github.com/crazy-airhead/aifei-go/plugins/goose` — goose migration plugin (pressly/goose/v3 provider; startup schema convergence, embed or disk migrations)
 - `go get github.com/crazy-airhead/aifei-go/plugins/ai` — AI 装配插件（读 `ai.*` 配置：chat 模型注册表/默认模型/embedding/agent/MCP 客户端+可选服务端 → 包级 `ai.Use`/`ai.Agent`/`ai.MCP` 门面）
 - `go get github.com/crazy-airhead/aifei-go/sandbox` — 命令沙箱（darwin Seatbelt / linux bwrap / windows WFP 三后端：读写/网络限制 + socat 网络桥 + seccomp unix socket 封锁 + 强制拒绝清单 + HTTP CONNECT/SOCKS5 代理服务器与父代理解析，`Manager.WrapWithSandbox` 把任意 shell 命令包成 sandbox-exec/bwrap 调用、`Manager.WrapWithSandboxArgv` 在 windows 产出 srt-win exec spawn 描述、`Manager.StartProxyServers` 自建受限网络代理面、`sandbox.InstallWindowsSandbox` 一次性装甄别组+WFP 过滤器）
 

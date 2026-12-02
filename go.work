@@ -18,6 +18,7 @@ use (
 	./_test/flow_plugin_test
 	./_test/flow_test
 	./_test/generator_test
+	./_test/goose_test
 	./_test/json_test
 	./_test/kafka_test
 	./_test/log_test
@@ -52,6 +53,7 @@ use (
 	./plugins/dataisolate
 	./plugins/elasticsearch
 	./plugins/flow
+	./plugins/goose
 	./plugins/kafka
 	./plugins/nacos
 	./plugins/storage
