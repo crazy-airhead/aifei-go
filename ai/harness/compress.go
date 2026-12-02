@@ -4,7 +4,7 @@
 // LLM 策略摘要（KeyInfo 提取 / Hierarchical 滚动摘要）后重建工作记忆。
 //
 // Java 用 jtokkit 精确计数；Go 保持 harness 模块零依赖——内置近似计数器
-//（CJK 一字一 token、其余四字符一 token），阈值语义一致、绝对值偏保守；
+// （CJK 一字一 token、其余四字符一 token），阈值语义一致、绝对值偏保守；
 // 需要精确值时 WithTokenCounter 注入。
 package harness
 

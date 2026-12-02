@@ -1,7 +1,8 @@
-// command.go 斜杠命令体系（对标 harness.command 包）：Command 接口 +
-// CommandRegistry（重名告警跳过）+ MarkdownCommand（Claude Code 自定义命令
-// 兼容：frontmatter + $ARGUMENTS/$1..$N 模板替换）+ 目录加载（子目录映射为
-// deploy:staging 冒号名）。
+// command.go 斜杠命令体系（对标 solon-ai 4.2.0 harness command 重构态）：
+// Execute(engine, CommandInput, CommandOutput) 三参形态（引擎注入——命令可
+// 受理任务/中断会话/查状态），CommandInput 只读面 + CommandOutput 缓冲输出
+// + RequestAgentTask 面向引擎的受理出口；terminalOnly 取代 cliOnly（终端
+// 门禁随输入 Terminal 位走）；MarkdownCommand 模板替换保留。
 package harness
 
 import (
@@ -16,37 +17,94 @@ import (
 	"github.com/crazy-airhead/aifei-go/log"
 )
 
-// Command 斜杠命令接口（name 不含 /）。
+// Command 斜杠命令接口（name 不含前缀；对标 Command 4.2.0 形态）。
 type Command interface {
 	Name() string
 	Description() string
 	Examples() []string
-	Model() string         // 指定执行模型（空 = 缺省）
-	CliOnly() bool         // Web 端不展示不执行
+	// Model 命令请求代理任务时的建议模型（空 = 会话/缺省模型）。
+	Model() string
+	// TerminalOnly 仅终端可执行（非 Terminal 输入被拒——对标 terminalOnly）。
+	TerminalOnly() bool
+	// RunnableWhenBusy 会话忙时可执行（门禁豁免——如 /interrupt、/model）。
 	RunnableWhenBusy() bool
-	Execute(ctx CommandContext) error
+	// RequiresSession 需要既有会话（Go 侧会话恒可惰建——保留语义位）。
+	RequiresSession() bool
+	// Execute 执行（引擎/输入/输出三参注入；对标 execute(HarnessEngine,
+	// CommandInput, CommandOutput)）。
+	Execute(e *Engine, in *CommandInput, out CommandOutput) error
 }
 
 // CommandBase 默认实现（嵌入按需覆写）。
 type CommandBase struct{}
 
-func (CommandBase) Description() string    { return "" }
-func (CommandBase) Examples() []string     { return nil }
-func (CommandBase) Model() string          { return "" }
-func (CommandBase) CliOnly() bool          { return false }
-func (CommandBase) RunnableWhenBusy() bool { return false }
-func (CommandBase) Execute(CommandContext) error { return nil }
+func (CommandBase) Description() string                                 { return "" }
+func (CommandBase) Examples() []string                                  { return nil }
+func (CommandBase) Model() string                                       { return "" }
+func (CommandBase) TerminalOnly() bool                                  { return false }
+func (CommandBase) RunnableWhenBusy() bool                              { return false }
+func (CommandBase) RequiresSession() bool                               { return false }
+func (CommandBase) Execute(*Engine, *CommandInput, CommandOutput) error { return nil }
 
-// CommandContext 命令执行上下文（端无关：CLI/Web 共用）。
-type CommandContext interface {
-	RawInput() string
-	CommandName() string
-	Args() []string
-	// RunAgentTask 以解析后的提示跑主代理（异步回调；CLI 阻塞等待、Web 返回流）。
-	RunAgentTask(prompt, model string)
+// CommandInput 命令输入（只读面；对标 CommandInput）。
+type CommandInput struct {
+	Session     *Session
+	RawInput    string
+	CommandName string
+	Args        []string
+	Origin      InputOrigin
+	Terminal    bool
 }
 
-// CommandRegistry 命令表（putIfAbsent 防覆盖，重名告警跳过——Java 同款）。
+// ArgAt 第 n 个参数（越界空串）。
+func (c *CommandInput) ArgAt(n int) string {
+	if n < 0 || n >= len(c.Args) {
+		return ""
+	}
+	return c.Args[n]
+}
+
+// ArgCount 参数个数。
+func (c *CommandInput) ArgCount() int { return len(c.Args) }
+
+// ArgsJoined 参数拼接（空格连接）。
+func (c *CommandInput) ArgsJoined() string { return strings.Join(c.Args, " ") }
+
+// CommandOutput 命令输出（缓冲 + 请求代理任务双面）。
+type CommandOutput interface {
+	// Println 追加一行文本输出。
+	Println(s string)
+	// RequestAgentTask 请求引擎受理一次代理运行（markdown 命令的任务面）。
+	RequestAgentTask(prompt, model string)
+	// GetText 缓冲全文（REPLY 出口取用）。
+	GetText() string
+}
+
+// BufferedCommandOutput 缓冲实现（引擎 dispatchCommand 与测试共用）。
+type BufferedCommandOutput struct {
+	sb         strings.Builder
+	agentTask  string
+	agentModel string
+}
+
+// NewBufferedCommandOutput 构造。
+func NewBufferedCommandOutput() *BufferedCommandOutput { return &BufferedCommandOutput{} }
+
+// Println 追加一行。
+func (o *BufferedCommandOutput) Println(s string) { o.sb.WriteString(s + "\n") }
+
+// RequestAgentTask 记录代理任务请求（首个生效）。
+func (o *BufferedCommandOutput) RequestAgentTask(prompt, model string) {
+	if o.agentTask == "" {
+		o.agentTask = prompt
+		o.agentModel = model
+	}
+}
+
+// GetText 缓冲全文。
+func (o *BufferedCommandOutput) GetText() string { return o.sb.String() }
+
+// CommandRegistry 命令表（putIfAbsent 防覆盖，重名告警跳过）。
 type CommandRegistry struct {
 	commands map[string]Command
 }
@@ -68,8 +126,11 @@ func (r *CommandRegistry) Register(c Command) {
 	r.commands[c.Name()] = c
 }
 
-// Find 查找。
-func (r *CommandRegistry) Find(name string) Command { return r.commands[name] }
+// Get 查找。
+func (r *CommandRegistry) Get(name string) Command { return r.commands[name] }
+
+// Find 查找（Get 的旧别名）。
+func (r *CommandRegistry) Find(name string) Command { return r.Get(name) }
 
 // All 全部（按名排序）。
 func (r *CommandRegistry) All() []Command {
@@ -95,7 +156,7 @@ func (r *CommandRegistry) Names() []string {
 func (r *CommandRegistry) LoadDir(baseDir string) error {
 	return filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // 缺目录/权限等静默跳过（Java walk 同款容忍）
+			return nil // 缺目录/权限等静默跳过
 		}
 		if info.IsDir() || !strings.HasSuffix(path, ".md") {
 			return nil
@@ -121,19 +182,19 @@ func (r *CommandRegistry) LoadDir(baseDir string) error {
 
 // markdownCommandMeta frontmatter 字段（Claude Code 自定义命令形态）。
 type markdownCommandMeta struct {
-	Description   string   `yaml:"description"`
-	ArgumentHint  any      `yaml:"argument-hint"`
-	AllowedTools  string   `yaml:"allowed-tools"`
-	Model         string   `yaml:"model"`
+	Description  string `yaml:"description"`
+	ArgumentHint any    `yaml:"argument-hint"`
+	AllowedTools string `yaml:"allowed-tools"`
+	Model        string `yaml:"model"`
 }
 
 // MarkdownCommand markdown 自定义命令（模板 + $ARGUMENTS/$1..$N 替换）。
 type MarkdownCommand struct {
 	CommandBase
-	name        string
+	name            string
 	DescriptionText string
-	ModelName  string
-	Template    string
+	ModelName       string
+	Template        string
 }
 
 // ParseMarkdownCommand 解析（frontmatter + 正文模板）。
@@ -175,8 +236,8 @@ func (c *MarkdownCommand) ResolvedPrompt(args []string) string {
 	return out
 }
 
-// Execute 执行（runAgentTask 交给主代理）。
-func (c *MarkdownCommand) Execute(ctx CommandContext) error {
-	ctx.RunAgentTask(c.ResolvedPrompt(ctx.Args()), c.ModelName)
+// Execute 执行（requestAgentTask 交给引擎受理）。
+func (c *MarkdownCommand) Execute(e *Engine, in *CommandInput, out CommandOutput) error {
+	out.RequestAgentTask(c.ResolvedPrompt(in.Args), c.ModelName)
 	return nil
 }

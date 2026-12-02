@@ -1,68 +1,63 @@
-// engine.go 容器主类（对标 HarnessEngine）：装配（模型注册表/工具池/talent/
-// 权限拦截器/命令注册表/代理管理器/扩展）+ 主代理懒加载 + 运行时热更新 +
-// prompt 入口。
+// engine.go 容器主类（对标 solon-ai 4.2.0 HarnessEngine 重构态）：统一入口
+// Handle（受理门禁 → assemble 管线 → RunRequest 驱动），取代旧 prompt()/Call
+// 直调形态。受理裁决六形态：TASK/REPLY/IGNORED/DEFERRED/REJECTED/HITL。
 package harness
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/crazy-airhead/aifei-go/ai"
-	"github.com/crazy-airhead/aifei-go/ai/agent"
-	"github.com/crazy-airhead/aifei-go/ai/agent/react"
 	"github.com/crazy-airhead/aifei-go/log"
 )
 
-// agentCallSessionName 引擎便捷调用的会话名。
-const agentCallSessionName = "harness"
-
-func agentSession() agent.Session {
-	return agent.NewMemorySession(agentCallSessionName)
-}
-
-// Engine 编码代理容器。
+// Engine 编码代理容器（4.2.0 形态：会话注册表 + 运行句柄 + 命令面 + 扩展面）。
 type Engine struct {
 	mu sync.Mutex
 
-	models       map[string]*ai.ChatModel
-	defaultModel *ai.ChatModel
+	models           map[string]*ai.ChatModel
+	defaultModel     *ai.ChatModel
 	defaultModelName string
 
-	toolPool []ai.FunctionTool // 工具池（ToolMapper 按名解析的源）
-	toolMapper ToolMapper
-
+	toolPool        []ai.FunctionTool // 工具池（ToolMapper 按名解析的源）
+	toolMapper      ToolMapper
 	defaultTools    []string // 主代理工具集
 	disallowedTools []string
 
-	agentManager        *AgentManager
-	commandRegistry     *CommandRegistry
-	permissionInterceptor *PermissionInterceptor
+	agentManager           *AgentManager
+	commandRegistry        *CommandRegistry
+	permissionInterceptor  *PermissionInterceptor
 	compressionInterceptor *CompressionInterceptor
-	taskTalent          *TaskTalent
-	generateTalent      *GenerateTalent
-	extensions          []Extension
+	taskTalent             *TaskTalent
+	extensions             []Extension
 
-	workspace    string
-	systemPrompt string
-	maxTurns     int
-	autoRethink  bool
-	sessionWindowSize int
-	hitlEnabled  bool
-	multitaskMax int
+	sessions map[string]*Session
+	warned   map[string]bool
+	closed   bool
 
-	mainAgent *react.Agent
+	workspace           string
+	systemPrompt        string
+	maxTurns            int
+	autoRethink         bool
+	sessionWindowSize   int
+	hitlEnabled         bool
+	subagentConcurrency int
+	commandPrefix       string
+	agentPrefix         string
 }
 
 // Option 引擎选项。
 type Option func(*Engine)
 
-// WithWorkspace 工作目录（工具上下文 __cwd 注入）。
+// WithWorkspace 工作目录（工具上下文 AttrCWD 注入；会话 cwd 选择优先）。
 func WithWorkspace(dir string) Option { return func(e *Engine) { e.workspace = dir } }
 
 // WithSystemPrompt 主代理系统提示追加段。
 func WithSystemPrompt(sp string) Option { return func(e *Engine) { e.systemPrompt = sp } }
 
-// WithDefaultTools 主代理工具集（Java Builder.toolsAdd）。
+// WithDefaultTools 主代理工具集。
 func WithDefaultTools(tools ...string) Option {
 	return func(e *Engine) { e.defaultTools = append(e.defaultTools, tools...) }
 }
@@ -72,7 +67,7 @@ func WithDisallowedTools(tools ...string) Option {
 	return func(e *Engine) { e.disallowedTools = append(e.disallowedTools, tools...) }
 }
 
-// WithModel 模型注册（首个为缺省；defaultModel 显式指定优先）。
+// WithModel 模型注册（首个为缺省）。
 func WithModel(m *ai.ChatModel, names ...string) Option {
 	return func(e *Engine) {
 		name := ""
@@ -102,7 +97,7 @@ func WithDefaultModel(name string) Option {
 	}
 }
 
-// WithTools 工具池追加（ToolMapper 按名解析的源；talent 工具集）。
+// WithTools 工具池追加（ToolMapper 按名解析的源）。
 func WithTools(tools ...ai.FunctionTool) Option {
 	return func(e *Engine) { e.toolPool = append(e.toolPool, tools...) }
 }
@@ -133,7 +128,7 @@ func WithPermissionRule(rules ...PermissionRule) Option {
 	}
 }
 
-// WithHitlEnabled HITL 启用（缺省 false——Java 同款）。
+// WithHitlEnabled HITL 启用（缺省 false——上游同款）。
 func WithHitlEnabled(on bool) Option { return func(e *Engine) { e.hitlEnabled = on } }
 
 // WithMaxTurns 回合上限（缺省 20）。
@@ -148,10 +143,19 @@ func WithMaxTurns(n int) Option {
 // WithSessionWindowSize 会话窗口（缺省 12）。
 func WithSessionWindowSize(n int) Option { return func(e *Engine) { e.sessionWindowSize = n } }
 
-// WithMultitaskMax 并行子代理上限（缺省 5）。
-func WithMultitaskMax(n int) Option { return func(e *Engine) { e.multitaskMax = n } }
+// WithSubagentDefaultConcurrency 子任务并行缺省上限（缺省 5，钳制 [1,10]
+// ——上游 subagentDefaultConcurrency 0→5 / >10→10 的归一口径）。
+func WithSubagentDefaultConcurrency(n int) Option {
+	return func(e *Engine) { e.subagentConcurrency = normalizeConcurrency(n) }
+}
 
-// WithExtension 扩展注册。
+// WithCommandPrefix 命令前缀（缺省 "/"）。
+func WithCommandPrefix(p string) Option { return func(e *Engine) { e.commandPrefix = p } }
+
+// WithAgentPrefix 代理点名前缀（缺省 "@"）。
+func WithAgentPrefix(p string) Option { return func(e *Engine) { e.agentPrefix = p } }
+
+// WithExtension 扩展注册（构建期 OnAttach；失败 fail-fast）。
 func WithExtension(ext Extension) Option {
 	return func(e *Engine) { e.extensions = append(e.extensions, ext) }
 }
@@ -165,29 +169,37 @@ func WithCommandDir(dir string) Option {
 	}
 }
 
-// NewEngine 构造（对标 Builder.build：装配 → 扩展 initialize 逐个触发）。
+// NewEngine 构造（对标 Builder.build：装配 → 扩展 attach 逐个触发）。
 func NewEngine(opts ...Option) (*Engine, error) {
 	e := &Engine{
-		models:           map[string]*ai.ChatModel{},
-		maxTurns:         20,
-		autoRethink:      true,
-		sessionWindowSize: 12,
-		multitaskMax:     5,
-		toolMapper:       defaultToolMapper,
+		models:              map[string]*ai.ChatModel{},
+		sessions:            map[string]*Session{},
+		maxTurns:            20,
+		autoRethink:         true,
+		sessionWindowSize:   12,
+		subagentConcurrency: DefaultSubagentConcurrency,
+		commandPrefix:       "/",
+		agentPrefix:         "@",
+		toolMapper:          defaultToolMapper,
 	}
 	e.agentManager, _ = NewAgentManager("")
 	e.commandRegistry = NewCommandRegistry()
+	registerBuiltinCommands(e.commandRegistry)
 	e.permissionInterceptor = NewPermissionInterceptor()
 
 	for _, o := range opts {
 		o(e)
 	}
 
-	// 内置 talent 装配（子代理调度/生成）
-	e.taskTalent = NewTaskTalent(e, e.multitaskMax)
-	e.generateTalent = NewGenerateTalent(e)
+	// 会话级解析缝（权限拦截器 → 引擎会话：卡片登记/挂起）
+	e.permissionInterceptor.sessionResolver = func(id string) *Session {
+		return e.GetSession(id)
+	}
 
-	// 上下文压缩拦截器（Composite[KeyInfo, Hierarchical]，100/0.75——Java 装配同款）
+	// 内置能力包（子任务 task_* 四件）
+	e.taskTalent = NewTaskTalent(e, e.subagentConcurrency)
+
+	// 上下文压缩拦截器（Composite[KeyInfo, Hierarchical]，100/0.75——装配同款）
 	e.compressionInterceptor = NewCompressionInterceptor(CompositeStrategy{
 		Strategies: []CompressionStrategy{KeyInfoExtractionStrategy{}, HierarchicalCompressionStrategy{}},
 	})
@@ -201,34 +213,19 @@ func NewEngine(opts ...Option) (*Engine, error) {
 		e.defaultTools = []string{"*"}
 	}
 
-	// 扩展 initialize（构建期一次性；失败 fail-fast）
+	// 扩展 attach（构建期一次性；失败 fail-fast——上游 onAttach 同语义）
 	for _, ext := range e.extensions {
 		if !ext.IsEnabled() {
 			continue
 		}
-		if err := ext.Initialize(e); err != nil {
+		if err := ext.OnAttach(e); err != nil {
 			return nil, err
 		}
 	}
 	return e, nil
 }
 
-// AddExtension 运行时扩展注册（补触发 initialize + 重建主代理——Java 同款）。
-func (e *Engine) AddExtension(ext Extension) error {
-	if ext == nil {
-		return nil
-	}
-	e.mu.Lock()
-	e.extensions = append(e.extensions, ext)
-	e.mu.Unlock()
-	if ext.IsEnabled() {
-		if err := ext.Initialize(e); err != nil {
-			return err
-		}
-	}
-	e.RefreshMainAgent()
-	return nil
-}
+// ---- 构件访问器 ----
 
 // AgentManager 代理管理器。
 func (e *Engine) AgentManager() *AgentManager { return e.agentManager }
@@ -242,14 +239,23 @@ func (e *Engine) PermissionInterceptor() *PermissionInterceptor { return e.permi
 // CompressionInterceptor 上下文压缩拦截器。
 func (e *Engine) CompressionInterceptor() *CompressionInterceptor { return e.compressionInterceptor }
 
-// TaskTalent 子代理调度能力包。
+// TaskTalent 子任务能力包。
 func (e *Engine) TaskTalent() *TaskTalent { return e.taskTalent }
-
-// GenerateTalent 子代理生成能力包。
-func (e *Engine) GenerateTalent() *GenerateTalent { return e.generateTalent }
 
 // Workspace 工作目录。
 func (e *Engine) Workspace() string { return e.workspace }
+
+// CommandPrefix 命令前缀。
+func (e *Engine) CommandPrefix() string { return e.commandPrefix }
+
+// IsClosed 引擎是否已关闭。
+func (e *Engine) IsClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
+}
+
+// ---- 模型管理 ----
 
 // ModelOrNil 按名取模型（缺 nil）。
 func (e *Engine) ModelOrNil(name string) *ai.ChatModel {
@@ -261,7 +267,7 @@ func (e *Engine) ModelOrNil(name string) *ai.ChatModel {
 	return e.models[name]
 }
 
-// AddModel 模型注册（命中主代理则重建）。
+// AddModel 模型注册。
 func (e *Engine) AddModel(name string, m *ai.ChatModel) {
 	e.mu.Lock()
 	e.models[name] = m
@@ -272,7 +278,6 @@ func (e *Engine) AddModel(name string, m *ai.ChatModel) {
 		}
 	}
 	e.mu.Unlock()
-	e.RefreshMainAgent()
 }
 
 // SetDefaultModel 缺省模型切换。
@@ -281,15 +286,13 @@ func (e *Engine) SetDefaultModel(name string) {
 	e.defaultModelName = name
 	e.defaultModel = e.models[name]
 	e.mu.Unlock()
-	e.RefreshMainAgent()
 }
 
-// AllowTool 工具级放行（规则记忆 + 重建）。
+// AllowTool 工具级放行（规则记忆）。
 func (e *Engine) AllowTool(name string) {
 	e.mu.Lock()
 	e.permissionInterceptor.memory = e.permissionInterceptor.memory.AddRule(AllowRule(name))
 	e.mu.Unlock()
-	e.RefreshMainAgent()
 }
 
 // DisallowTool 工具级禁用。
@@ -297,65 +300,229 @@ func (e *Engine) DisallowTool(name string) {
 	e.mu.Lock()
 	e.disallowedTools = append(e.disallowedTools, name)
 	e.mu.Unlock()
-	e.RefreshMainAgent()
 }
 
-// Prompt 主代理请求入口（对标 prompt()：附加缺省参数）。
-func (e *Engine) Prompt(input string) *react.Request {
-	req := e.MainAgent().Prompt(input)
-	req.Options(func(o *react.Options) {
-		o.MaxRetries = 3
-		o.SetMaxTurns(e.maxTurns)
-		o.SetSessionWindowSize(e.sessionWindowSize)
+// ---- 会话驻留选择 ----
+
+// SetSessionModel 会话选模。
+func (e *Engine) SetSessionModel(sessionID, model string) {
+	e.GetOrNewSession(sessionID).SetSelection(selModel, model)
+}
+
+// SetSessionAgent 会话驻留代理。
+func (e *Engine) SetSessionAgent(sessionID, name string) {
+	e.GetOrNewSession(sessionID).SetSelection(selAgent, name)
+}
+
+// SetSessionCWD 会话工作目录（工具上下文 AttrCWD 覆盖引擎 workspace）。
+func (e *Engine) SetSessionCWD(sessionID, dir string) {
+	e.GetOrNewSession(sessionID).SetSelection(selCWD, dir)
+}
+
+// ---- 统一入口 ----
+
+// Handle 统一输入入口（对标 handle(HarnessInput) → InputOutcome）：门禁
+// （closed/owner/hitl-pending/busy）→ assemble 管线。ctx 仅约束受理过程
+// （运行体独立 ctx——上游 engine 自持 executor 的 Go 对应）。
+func (e *Engine) Handle(ctx context.Context, input *HarnessInput) *InputOutcome {
+	if input == nil {
+		return &InputOutcome{Kind: OutcomeIgnored}
+	}
+	if e.IsClosed() {
+		return e.rejected(RejectEngineClosed, "引擎已关闭，不再受理输入")
+	}
+	session := e.GetOrNewSession(input.SessionID)
+
+	// 属主：首输入确立，其后不一致拒绝（SessionOwnership LOCAL 的最小面）
+	session.mu.Lock()
+	if session.Owner == "" && input.Owner != "" {
+		session.Owner = input.Owner
+	} else if session.Owner != "" && input.Owner != "" && input.Owner != session.Owner {
+		session.mu.Unlock()
+		return e.rejected(RejectNotOwner, "会话由 "+session.Owner+" 发起，输入者无权操作")
+	}
+	session.mu.Unlock()
+
+	if len(input.Attrs) > 0 {
+		session.SetSelections(input.Attrs)
+	}
+
+	e.forEachExtension(func(ext Extension) {
+		ext.OnInput(e, session, input)
 	})
-	return req
+
+	// 门禁：hitl-pending / busy
+	decisionFlow := input.isDecisionFlow()
+	st := session.Status(e.taskTalent.runningCount(session.ID))
+	if st.PendingHitl > 0 && !decisionFlow {
+		return e.rejected(RejectHitlPending, fmt.Sprintf(
+			"有 %d 项工具调用等待审批，请先通过审批决策（approve/reject/skip）继续", st.PendingHitl))
+	}
+	busyNow := st.Busy || st.Admitting
+	if busyNow && !decisionFlow && !e.commandRunnableWhenBusy(input.Text) {
+		switch {
+		case input.Program || input.Busy == BusyReject:
+			return e.rejected(RejectBusy, "会话正忙，本次为程序输入/拒绝策略，未受理")
+		case len(input.Attachments) > 0:
+			return e.rejected(RejectAttachments, "会话正忙，带附件输入不可排队")
+		case strings.TrimSpace(input.Text) == "":
+			return &InputOutcome{Kind: OutcomeIgnored}
+		default: // BusyQueue / BusySteer（steer 通道未落地，排队兜底）
+			pos := session.addBacklog(input)
+			return &InputOutcome{Kind: OutcomeDeferred, Position: pos,
+				Text: fmt.Sprintf("会话正忙，已排队（第 %d 位）", pos)}
+		}
+	}
+
+	session.admitHold()
+	out := e.assemble(ctx, session, input)
+	if !out.IsTask() {
+		session.admitRelease()
+	}
+	return out
 }
 
-// Call 便捷一问一答。
+// rejected 拒绝裁决。
+func (e *Engine) rejected(reason RejectReason, text string) *InputOutcome {
+	return &InputOutcome{Kind: OutcomeRejected, Reject: reason, Text: text}
+}
+
+// HandleText 便捷一问一答（受理 → 阻塞等待终态）。排队/待审批态返回错误
+// ——交互面请直接用 Handle 自行驱动。
+func (e *Engine) HandleText(ctx context.Context, sessionID, text string) (string, error) {
+	out := e.Handle(ctx, NewInput(sessionID, text))
+	if out.IsTask() {
+		res := out.Request.Await()
+		if res.Failed {
+			return "", res.Err
+		}
+		return res.Text, nil
+	}
+	switch out.Kind {
+	case OutcomeReply:
+		return out.Text, nil
+	case OutcomeRejected:
+		return "", fmt.Errorf("harness: %s: %s", out.Reject, out.Text)
+	}
+	return "", fmt.Errorf("harness: outcome %s", out.Kind)
+}
+
+// Call 最便捷入口（缺省会话；兼容旧一问一答习惯）。
 func (e *Engine) Call(ctx context.Context, input string) (string, error) {
-	agent := e.MainAgent()
-	if agent == nil {
-		return "", contextErr(ctx)
-	}
-	msg, err := agent.Call(ai.PromptOf(input), agentSession())
-	if err != nil {
-		return "", err
-	}
-	if msg == nil {
-		return "", nil
-	}
-	return msg.Text, nil
+	return e.HandleText(ctx, DefaultSessionID, input)
 }
 
-func contextErr(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// ---- 中断 ----
+
+// InterruptMode 中断形态（对标 InterruptMode）。
+type InterruptMode int
+
+const (
+	// InterruptAll 用户停止：取消当前运行 + 清 backlog + 推进代际。
+	InterruptAll InterruptMode = iota
+	// InterruptCancelStream 程序停止当前流：取消 + 推进代际（backlog 保留）。
+	InterruptCancelStream
+	// InterruptPreemptStream 仅停流：取消不推进代际（让位语义）。
+	InterruptPreemptStream
+)
+
+// InterruptResult 中断结果（对标 InterruptPlan 收口面）。
+type InterruptResult struct {
+	Stopped          bool  // 是否有活跃运行被取消
+	CancelGeneration int64 // 代际（claim 后值）
+	Dropped          int   // InterruptAll 清掉的 backlog 条数
+}
+
+// Interrupt 中断会话（两阶段：扩展登记 → claim（摘运行态+推进代际）→ 取消
+// ——对标 prepareInterrupt/commit；取消消息写入历史的上游细节暂缓，运行
+// 以 ctx 取消收尾）。
+func (e *Engine) Interrupt(sessionID string, mode InterruptMode) *InterruptResult {
+	session := e.GetSession(sessionID)
+	if session == nil {
+		return &InterruptResult{}
 	}
-	return errNoModel
+	e.forEachExtension(func(ext Extension) {
+		ext.OnSessionInterrupt(e, session, mode)
+	})
+	rs, gen := session.claimRun()
+	res := &InterruptResult{CancelGeneration: gen}
+	if rs != nil {
+		rs.cancel()
+		res.Stopped = true
+	}
+	if mode == InterruptAll {
+		res.Dropped = session.clearBacklog()
+		res.Stopped = true
+	}
+	return res
 }
 
-var errNoModel = &engineError{"harness: no model configured"}
+// ---- 状态/生命周期 ----
 
-type engineError struct{ msg string }
-
-func (e *engineError) Error() string { return e.msg }
-
-// Extension 扩展 SPI（对标 HarnessExtension：引擎级一次性 initialize + 每次
-// 建代理 configure）。
-type Extension interface {
-	IsEnabled() bool
-	Initialize(e *Engine) error
-	Configure(e *Engine, agentName string, builder *react.Builder)
+// Status 会话状态快照（扩展状态贡献并入 Facts）。
+func (e *Engine) Status(sessionID string) SessionStatus {
+	s := e.GetSession(sessionID)
+	if s == nil {
+		return SessionStatus{SessionID: sessionID}
+	}
+	st := s.Status(e.taskTalent.runningCount(s.ID))
+	var facts []string
+	var sb strings.Builder
+	e.forEachExtension(func(ext Extension) {
+		sb.Reset()
+		ext.ContributeSessionStatus(e, s, &sb)
+		if sb.Len() > 0 {
+			facts = append(facts, sb.String())
+		}
+	})
+	st.Facts = facts
+	return st
 }
 
-// ExtensionBase 默认实现（恒启用、无操作）。
-type ExtensionBase struct{}
+// Shutdown 关停：closed 置位 → 全会话 InterruptAll → 子任务停链 → 扩展 detach。
+func (e *Engine) Shutdown() {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	e.closed = true
+	ids := make([]string, 0, len(e.sessions))
+	for id := range e.sessions {
+		ids = append(ids, id)
+	}
+	e.mu.Unlock()
 
-// IsEnabled 恒启用。
-func (ExtensionBase) IsEnabled() bool { return true }
+	for _, id := range ids {
+		e.Interrupt(id, InterruptAll)
+	}
+	e.taskTalent.stopAll()
 
-// Initialize 无操作。
-func (ExtensionBase) Initialize(*Engine) error { return nil }
+	e.mu.Lock()
+	list := append([]Extension(nil), e.extensions...)
+	e.mu.Unlock()
+	for _, ext := range list {
+		if ext.IsEnabled() {
+			ext.OnDetach(e)
+		}
+	}
+}
 
-// Configure 无操作。
-func (ExtensionBase) Configure(*Engine, string, *react.Builder) {}
+// IsQuiescent 引擎是否静默（无活跃会话占用且扩展静默——引擎池回收门）。
+func (e *Engine) IsQuiescent() bool {
+	if e.IsClosed() {
+		return true
+	}
+	e.mu.Lock()
+	list := make([]*Session, 0, len(e.sessions))
+	for _, s := range e.sessions {
+		list = append(list, s)
+	}
+	e.mu.Unlock()
+	for _, s := range list {
+		if s.Status(e.taskTalent.runningCount(s.ID)).IsOccupied() {
+			return false
+		}
+	}
+	return e.isQuiescent()
+}

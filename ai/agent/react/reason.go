@@ -491,7 +491,10 @@ func (t *ReasonTask) extractFinalAnswer(clearContent string) string {
 }
 
 // goCtx 流式调用的取消源（未绑定时 Background——永不取消）。
-func (t *ReasonTask) goCtx(trace *Trace) context.Context {
+func (t *ReasonTask) goCtx(trace *Trace) context.Context { return traceGoCtx(trace) }
+
+// traceGoCtx 运行级 goCtx（包级——ActionTask 工具执行共用取消源）。
+func traceGoCtx(trace *Trace) context.Context {
 	if c := trace.Options().goContext(); c != nil {
 		return c
 	}

@@ -5,9 +5,9 @@
 // skill/lsp 族 talent 留缝（ToolMapper 可注入），随后续 talents 解锁补齐。
 //
 // 组成：Engine（装配 + 懒加载主代理 + 运行时热更新）、AgentDefinition
-//（YAML frontmatter + 内置 markdown 代理 embed）、AgentManager（注册表 +
+// （YAML frontmatter + 内置 markdown 代理 embed）、AgentManager（注册表 +
 // 目录回源）、AgentFactory（definition → react.Builder）、PermissionEngine
-//（规则评估 + HITL 策略对接）、CommandRegistry（斜杠命令 + markdown 自定义
+// （规则评估 + HITL 策略对接）、CommandRegistry（斜杠命令 + markdown 自定义
 // 命令）、TaskTalent/GenerateTalent（子代理调度与动态创建）。
 package harness
 
@@ -25,8 +25,8 @@ var builtinAgentsFS embed.FS
 
 // 内置代理（classpath META-INF/.../agents/ 的 Go embed 对应物）。
 const (
-	AgentMain   = "main"
-	AgentGeneral = "general"
+	AgentMain       = "main"
+	AgentGeneral    = "general"
 	builtinAgentDir = "agents"
 )
 
@@ -36,22 +36,22 @@ const AgentMainName = AgentMain
 // Metadata frontmatter 字段全集（对标 AgentDefinition.Metadata；@Deprecated
 // 字段解析保留、不消费）。
 type Metadata struct {
-	Enabled         bool     `yaml:"enabled"`
-	Hidden          bool     `yaml:"hidden"`
-	Primary         bool     `yaml:"primary"`
-	Name            string   `yaml:"name"`
-	Description     string   `yaml:"description"`
-	Model           string   `yaml:"model"`
-	Tools           []string `yaml:"tools"`
-	DisallowedTools []string `yaml:"disallowedTools"`
+	Enabled         bool             `yaml:"enabled"`
+	Hidden          bool             `yaml:"hidden"`
+	Primary         bool             `yaml:"primary"`
+	Name            string           `yaml:"name"`
+	Description     string           `yaml:"description"`
+	Model           string           `yaml:"model"`
+	Tools           []string         `yaml:"tools"`
+	DisallowedTools []string         `yaml:"disallowedTools"`
 	PermissionRules []PermissionRule `yaml:"permissionRules"`
-	Skills          []string `yaml:"skills"`     // Deprecated
-	McpServers      []string `yaml:"mcpServers"` // Deprecated
-	Hooks           any      `yaml:"hooks"`      // Deprecated（保留字段不解析）
-	Memory          string   `yaml:"memory"`     // Deprecated
-	Background      *bool    `yaml:"background"` // Deprecated
-	Isolation       string   `yaml:"isolation"`  // Deprecated
-	TeamName        string   `yaml:"teamName"`   // Deprecated
+	Skills          []string         `yaml:"skills"`     // Deprecated
+	McpServers      []string         `yaml:"mcpServers"` // Deprecated
+	Hooks           any              `yaml:"hooks"`      // Deprecated（保留字段不解析）
+	Memory          string           `yaml:"memory"`     // Deprecated
+	Background      *bool            `yaml:"background"` // Deprecated
+	Isolation       string           `yaml:"isolation"`  // Deprecated
+	TeamName        string           `yaml:"teamName"`   // Deprecated
 }
 
 // AgentDefinition 代理定义（frontmatter + systemPrompt 正文）。
@@ -122,7 +122,7 @@ func (b *DefinitionBuilder) Build() *AgentDefinition {
 // ParseAgentMarkdown markdown（frontmatter + 正文）→ 定义（对标
 // fromParsedMarkdown）。frontmatter 缺失/空/畸形按空 Metadata 容忍。
 func ParseAgentMarkdown(content string) (*AgentDefinition, error) {
-	meta := &Metadata{}
+	meta := &Metadata{Enabled: true} // 缺省启用（仅显式 enabled:false 才禁）
 	body := content
 
 	if strings.HasPrefix(content, "---\n") || strings.HasPrefix(content, "---\r\n") {

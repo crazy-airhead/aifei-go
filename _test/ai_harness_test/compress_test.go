@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	ai "github.com/crazy-airhead/aifei-go/ai"
-	"github.com/crazy-airhead/aifei-go/ai/harness"
 	"github.com/crazy-airhead/aifei-go/ai/agent/react"
+	"github.com/crazy-airhead/aifei-go/ai/harness"
 )
 
 // newSummaryModel 摘要假模型（首个响应回放固定文案）。
@@ -207,7 +207,6 @@ func formatForLLM(msgs []*ai.Message) string {
 	}
 	return captured
 }
-
 
 func tail(s string, n int) string {
 	if len(s) > n {

@@ -56,12 +56,12 @@ type PermissionMatcher func(toolName string, args map[string]any) bool
 
 // PermissionRule 不可变规则（对标同名类）。
 type PermissionRule struct {
-	ToolName string            `yaml:"toolName"` // 支持 "*" 通配（equalsIgnoreCase）
+	ToolName string             `yaml:"toolName"` // 支持 "*" 通配（equalsIgnoreCase）
 	Behavior PermissionBehavior `yaml:"behavior"`
-	Pattern  string            `yaml:"pattern"` // glob（如 "git *"、"rm -rf *"）；空 = 匹配全部
-	Matcher PermissionMatcher  `yaml:"-"`       // 与 Pattern 互斥、优先
-	Prompt  string             `yaml:"prompt"`  // 拦截提示（空 = 策略动态生成）
-	Priority int               `yaml:"priority"`
+	Pattern  string             `yaml:"pattern"` // glob（如 "git *"、"rm -rf *"）；空 = 匹配全部
+	Matcher  PermissionMatcher  `yaml:"-"`       // 与 Pattern 互斥、优先
+	Prompt   string             `yaml:"prompt"`  // 拦截提示（空 = 策略动态生成）
+	Priority int                `yaml:"priority"`
 }
 
 // AllowRule 工具级放行。
@@ -135,9 +135,6 @@ func (c *PermissionContext) copy() *PermissionContext {
 	}
 }
 
-// PermissionDecision 评估输出（与 Behavior 同形）。
-type PermissionDecision = PermissionBehavior
-
 // PermissionEngine 评估器（无状态，可复用）。
 type PermissionEngine struct{}
 
@@ -145,8 +142,8 @@ type PermissionEngine struct{}
 func NewPermissionEngine() *PermissionEngine { return &PermissionEngine{} }
 
 // Evaluate 评估：规则排序（priority 降序 → DENY>ALLOW>ASK）→ 首条匹配即返回；
-// 无匹配 → defaultDecision。
-func (e *PermissionEngine) Evaluate(toolName string, args map[string]any, ctx *PermissionContext, defaultDecision PermissionDecision) PermissionDecision {
+// 无匹配 → defaultDecision。4.2.0 起决策与 Behavior 合一，无独立 Decision 形态。
+func (e *PermissionEngine) Evaluate(toolName string, args map[string]any, ctx *PermissionContext, defaultDecision PermissionBehavior) PermissionBehavior {
 	if ctx == nil || len(ctx.Rules) == 0 {
 		return defaultDecision
 	}
@@ -210,6 +207,29 @@ func (e *PermissionEngine) matchesPattern(r PermissionRule, args map[string]any)
 
 // argTextFields 参数文本提取的字段序（Java 同序）。
 var argTextFields = []string{"command", "file_path", "path", "content", "url", "link"}
+
+// argTextFieldsText 首个文本参数值（审批记忆的精确值提取源）。
+func argTextFieldsText(args map[string]any) string {
+	for _, f := range argTextFields {
+		if s, ok := args[f].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// AllowExact 精确匹配放行（审批记忆 allowExact(tool, argKey, value) 的对应
+// 物：指定参数字段原值全等才命中——Matcher 形态，不经 glob）。
+func AllowExact(toolName, argKey, value string) PermissionRule {
+	return PermissionRule{
+		ToolName: toolName,
+		Behavior: BehaviorAllow,
+		Matcher: func(_ string, args map[string]any) bool {
+			s, ok := args[argKey].(string)
+			return ok && s == value
+		},
+	}
+}
 
 // extractArgText 参数字段提取（首个字符串值；都没有取整体串；空参数 → 空）。
 func extractArgText(args map[string]any) string {

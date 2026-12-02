@@ -5,9 +5,12 @@
 package harness
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/crazy-airhead/aifei-go/ai"
 	"github.com/crazy-airhead/aifei-go/ai/agent/react"
@@ -29,7 +32,7 @@ func (f HITLFunc) Evaluate(trace *react.Trace, args map[string]any) string { ret
 // + PermissionEngine 委托。
 type BashToolStrategy struct {
 	InternalRulesEnabled bool
-	DefaultDecision      PermissionDecision
+	DefaultDecision      PermissionBehavior
 	PermissionContext    func() *PermissionContext
 }
 
@@ -131,7 +134,7 @@ var gitWriteSubcommands = map[string]bool{
 }
 
 // IsSearchOrReadCommand 管道/连接符（|、&&、||、;）所有段均须只读且非空
-//（输出重申报读、sed -i 报读、git branch -d 报读）。
+// （输出重申报读、sed -i 报读、git branch -d 报读）。
 func IsSearchOrReadCommand(command string) bool {
 	for _, seg := range splitCommandSegments(command) {
 		if !isSingleReadCommand(strings.TrimSpace(seg)) {
@@ -221,10 +224,10 @@ func firstWord(s string) string {
 
 // WriteToolStrategy write/edit 工具策略（路径回溯 + 敏感文件两条内置 DENY）。
 type WriteToolStrategy struct {
-	ToolName            string
+	ToolName             string
 	InternalRulesEnabled bool
-	DefaultDecision     PermissionDecision
-	PermissionContext   func() *PermissionContext
+	DefaultDecision      PermissionBehavior
+	PermissionContext    func() *PermissionContext
 }
 
 // NewWriteToolStrategy 构造。
@@ -263,7 +266,7 @@ func (s *WriteToolStrategy) Evaluate(trace *react.Trace, args map[string]any) st
 type WebToolStrategy struct {
 	ToolName          string
 	RiskyHosts        map[string]bool
-	DefaultDecision   PermissionDecision
+	DefaultDecision   PermissionBehavior
 	PermissionContext func() *PermissionContext
 }
 
@@ -340,24 +343,31 @@ func hostnameOf(rawURL string) string {
 	return s
 }
 
-
-
-// PermissionInterceptor 权限拦截器（HITLInterceptor 的 Go 对应物）：InterceptTool
-// 缝否决——策略文案直接作为错误结果返回给模型（对标 Java 的拦截消息）。
-// Approval 回调命中后记忆 allow 规则（onApproved 对应物）。
+// PermissionInterceptor 权限拦截器（对标 4.2.0 HITL 拦截 + RememberedApprovals
+// 的合流形态）：InterceptTool 缝三态——记忆规则命中放行 / 策略无违例放行 /
+// 违例挂审批卡片并挂起会话（Pending）。审批决策经 Handle(HitlAction) 回流：
+// approve 记忆精确规则后续放行，reject/skip 以反馈消息驱动模型改道。
 type PermissionInterceptor struct {
 	react.InterceptorBase
 	strategies map[string]HITLStrategy
-	approval   func(toolName string, args map[string]any) bool
-	memory     *PermissionContext // 审批记忆（allow 规则）
+	memory     *PermissionContext // 审批记忆（allow 规则 + 全局规则归并）
+	// sessionResolver 引擎注入的会话解析缝（ToolContext sessionId → 会话）；
+	// nil 或解析失败 = 无审批通道（fail-closed 拒绝——上游单机 CLI 形态）。
+	sessionResolver func(sessionID string) *Session
 }
 
-// NewPermissionInterceptor 构造。
+// NewPermissionInterceptor 构造（内置 shell/write/webfetch/websearch 四策略
+// ——记忆规则作策略的权限委托源）。
 func NewPermissionInterceptor() *PermissionInterceptor {
-	return &PermissionInterceptor{
+	p := &PermissionInterceptor{
 		strategies: map[string]HITLStrategy{},
 		memory:     NewPermissionContext(),
 	}
+	p.OnTool("shell", NewBashToolStrategy(func() *PermissionContext { return p.memory }))
+	p.OnTool("write", NewWriteToolStrategy("write", func() *PermissionContext { return p.memory }))
+	p.OnTool("webfetch", NewWebToolStrategy("webfetch", func() *PermissionContext { return p.memory }))
+	p.OnTool("websearch", NewWebToolStrategy("websearch", func() *PermissionContext { return p.memory }))
+	return p
 }
 
 // OnTool 注册策略（对标 HITLInterceptor.onTool）。
@@ -366,10 +376,9 @@ func (p *PermissionInterceptor) OnTool(toolName string, strategy HITLStrategy) *
 	return p
 }
 
-// OnApproved 审批回调（返回 true = 放行并记忆规则）。
-func (p *PermissionInterceptor) OnApproved(fn func(toolName string, args map[string]any) bool) *PermissionInterceptor {
-	p.approval = fn
-	return p
+// sessionLookup 引擎会话解析缝（NewEngine 装配）。
+func (p *PermissionInterceptor) sessionLookup(fn func(sessionID string) *Session) {
+	p.sessionResolver = fn
 }
 
 // InterceptTool 权限评估主入口。
@@ -379,27 +388,86 @@ func (p *PermissionInterceptor) InterceptTool(req *ai.ToolRequest, chain *ai.Too
 	if !ok {
 		return chain.DoIntercept(req) // 无策略直通
 	}
+
+	// 记忆规则命中放行（审批记忆 + 全局规则归并；无匹配回落 ASK——
+	// 继续走策略违例判定，ASK 不放行）
+	if d := NewPermissionEngine().Evaluate(name, req.Args(), p.memory, BehaviorAsk); d == BehaviorAllow {
+		return chain.DoIntercept(req)
+	}
+
 	reason := strategy.Evaluate(nil, req.Args())
 	if reason == "" {
 		return chain.DoIntercept(req)
 	}
-	// ASK 形态：有审批回调且批准 → 记忆规则并放行
-	if p.approval != nil && p.approval(name, req.Args()) {
-		p.memory = p.memory.AddRule(approvedRuleOf(name, req.Args()))
-		return chain.DoIntercept(req)
-	}
-	return &ai.ToolResult{IsError: true, Text: reason}
-}
 
-// approvedRuleOf 审批记忆规则（优先取 command/file_path 作 pattern——Java 同款）。
-func approvedRuleOf(toolName string, args map[string]any) PermissionRule {
-	for _, f := range []string{"command", "file_path"} {
-		if v, _ := args[f].(string); v != "" {
-			return AllowPattern(toolName, v+"*")
+	// 违例：挂审批卡片 + 挂起会话（有会话面时）
+	if sess := p.resolveSession(req); sess != nil {
+		card := &HitlCard{
+			CallID:   newCardID(),
+			ToolName: name,
+			Args:     req.Args(),
+			Comment:  cardCommentOf(name, req.Args()),
+		}
+		sess.addHitlCard(card)
+		sess.History().Pending(true, "HITL: 工具 "+name+" 待审批（"+reason+"）")
+		return &ai.ToolResult{
+			Text: "已暂停执行：工具 " + name + " 需要人工审批。\n原因：" + reason +
+				"\n请等待审批结果（approve 后本操作自动放行；reject 请给出替代方案）。",
 		}
 	}
-	return AllowRule(toolName)
+	// 无审批通道：fail-closed 拒绝
+	return &ai.ToolResult{IsError: true, Text: reason + "（无审批通道，已拒绝）"}
+}
+
+// rememberApproval 审批批准的记忆规则（精确匹配：工具 + 首个文本参数原值
+// ——上游 allowExact(tool, argKey, value) 的 Go 形态；值含 glob 元字符时
+// 退化为工具级放行）。
+func (p *PermissionInterceptor) rememberApproval(card *HitlCard) {
+	if card == nil {
+		return
+	}
+	if v := argTextFieldsText(card.Args); v != "" && !strings.ContainsAny(v, "*?[") {
+		for _, f := range argTextFields {
+			if s, ok := card.Args[f].(string); ok && s == v {
+				p.memory = p.memory.AddRule(AllowExact(card.ToolName, f, v))
+				return
+			}
+		}
+	}
+	p.memory = p.memory.AddRule(AllowRule(card.ToolName))
 }
 
 // Memory 审批记忆上下文（引擎合并消费）。
 func (p *PermissionInterceptor) Memory() *PermissionContext { return p.memory }
+
+// resolveSession 工具请求 → 引擎会话（ToolContext ai.AttrSessionID）。
+func (p *PermissionInterceptor) resolveSession(req *ai.ToolRequest) *Session {
+	if p.sessionResolver == nil {
+		return nil
+	}
+	id, _ := req.ToolContext()[ai.AttrSessionID].(string)
+	if id == "" {
+		return nil
+	}
+	return p.sessionResolver(id)
+}
+
+// newCardID 卡片 id（hitl-16hex）。
+func newCardID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("hitl-%d", time.Now().UnixNano())
+	}
+	return "hitl-" + hex.EncodeToString(b)
+}
+
+// cardCommentOf 卡片摘要（首个文本参数原文——bash 命令/写入路径等）。
+func cardCommentOf(toolName string, args map[string]any) string {
+	if s := argTextFieldsText(args); s != "" {
+		if len(s) > 200 {
+			s = s[:200] + "…"
+		}
+		return s
+	}
+	return toolName
+}

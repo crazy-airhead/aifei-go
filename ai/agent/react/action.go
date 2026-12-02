@@ -505,19 +505,19 @@ func (t *ActionTask) executeTool(trace *Trace, exchanger *ToolExchanger) *ai.Too
 	}
 
 	if tool != nil {
-		// 合并工具上下文和参数，形成请求
-		toolReq := ai.NewToolRequest(opts.ToolContext, exchanger.Args())
+		// 合并工具上下文和参数，形成请求（带名——权限类拦截器在执行前识别工具）
+		toolReq := ai.NewToolRequestWithName(exchanger.ToolName(), opts.ToolContext, exchanger.Args())
 
 		var result *ai.ToolResult
 		if len(opts.Interceptors) == 0 {
-			result = t.callToolDirect(tool, toolReq)
+			result = t.callToolDirect(tool, toolReq, traceGoCtx(trace))
 		} else {
 			ics := make([]ai.Interceptor, 0, len(opts.Interceptors))
 			for _, ic := range opts.Interceptors {
 				ics = append(ics, ic)
 			}
 			chain := ai.NewToolChain(ics, func(req *ai.ToolRequest) *ai.ToolResult {
-				return t.callToolDirect(tool, req)
+				return t.callToolDirect(tool, req, traceGoCtx(trace))
 			})
 			result = chain.DoIntercept(toolReq)
 		}
@@ -553,8 +553,10 @@ func (t *ActionTask) executeTool(trace *Trace, exchanger *ToolExchanger) *ai.Too
 // 转换，保留错误类别判定；panic recover——对标 Java call 的Throwable 上抛由
 // chain/executeTool 分类收口）。与 tool.Call 的差异：ToolDesc.ResultConverter
 // 不参与（结果统一 resultConvert 序列化）。
-func (t *ActionTask) callToolDirect(tool ai.FunctionTool, req *ai.ToolRequest) *ai.ToolResult {
-	ctx := ai.ContextWithToolContext(context.Background(), req.ToolContext())
+func (t *ActionTask) callToolDirect(tool ai.FunctionTool, req *ai.ToolRequest, base context.Context) *ai.ToolResult {
+	// base 承载运行级 goCtx（运行取消传播 + 任务深度等运行缝）——工具
+	// 上下文再并入其上。
+	ctx := ai.ContextWithToolContext(base, req.ToolContext())
 
 	var result any
 	var err error
